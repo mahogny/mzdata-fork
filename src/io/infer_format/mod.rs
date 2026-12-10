@@ -45,7 +45,7 @@ mod test {
         assert!(!zipped);
     }
 
-    #[cfg(feature = "thermo")]
+    #[cfg(any(feature = "thermo", feature = "thermo_native"))]
     #[test]
     fn infer_thermo() {
         let path = path::Path::new("./test/data/small.RAW");
@@ -89,7 +89,7 @@ mod test {
         }
     }
 
-    #[cfg(feature = "thermo")]
+    #[cfg(any(feature = "thermo", feature = "thermo_native"))]
     #[test]
     fn infer_open_thermo() {
         let path = path::Path::new("./test/data/small.RAW");

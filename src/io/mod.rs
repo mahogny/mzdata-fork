@@ -76,6 +76,9 @@ pub use compression::RestartableGzDecoder;
 #[cfg(any(feature = "thermo", feature = "doc-only"))]
 pub mod thermo;
 
+#[cfg(feature = "thermo_native")]
+pub mod thermo_native;
+
 #[cfg(any(feature = "thermo", feature = "doc-only"))]
 pub use thermo::ThermoRawReader;
 

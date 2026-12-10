@@ -21,7 +21,9 @@ use crate::io::mgf::is_mgf;
 #[cfg(feature = "mzml")]
 use crate::io::mzml::is_mzml;
 
-#[cfg(feature = "thermo")]
+#[cfg(feature = "thermo_native")]
+use crate::io::thermo_native::is_thermo_raw_prefix;
+#[cfg(all(feature = "thermo", not(feature = "thermo_native")))]
 use crate::io::thermo::is_thermo_raw_prefix;
 
 #[cfg(feature = "imzml")]
@@ -132,7 +134,7 @@ pub fn infer_from_path<P: Into<path::PathBuf>>(path: P) -> (MassSpectrometryForm
                 "mgf" => MassSpectrometryFormat::MGF,
                 #[cfg(feature = "mzmlb")]
                 "mzmlb" => MassSpectrometryFormat::MzMLb,
-                #[cfg(feature = "thermo")]
+                #[cfg(any(feature = "thermo", feature = "thermo_native"))]
                 "raw" => MassSpectrometryFormat::ThermoRaw,
                 #[cfg(feature = "imzml")]
                 "imzml" => MassSpectrometryFormat::IMzML,
@@ -199,7 +201,7 @@ fn infer_from_prefix<R: Read>(
             _ if is_mzml(&buf[..n]) => MassSpectrometryFormat::MzML,
             #[cfg(feature = "mgf")]
             _ if is_mgf(&buf[..n]) => MassSpectrometryFormat::MGF,
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             _ if is_thermo_raw_prefix(&buf[..n]) => MassSpectrometryFormat::ThermoRaw,
             _ => MassSpectrometryFormat::Unknown,
         };

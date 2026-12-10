@@ -27,7 +27,11 @@ use crate::meta::MSDataFileMetadata;
 use crate::spectrum::bindata::BuildFromArrayMap;
 use crate::spectrum::MultiLayerSpectrum;
 
-#[cfg(feature = "thermo")]
+// The native reader is used for Thermo RAW whenever it is enabled; the .NET
+// backend remains available directly as `crate::io::ThermoRawReaderType`.
+#[cfg(feature = "thermo_native")]
+use crate::io::thermo_native::ThermoNativeReaderType as ThermoRawReaderType;
+#[cfg(all(feature = "thermo", not(feature = "thermo_native")))]
 use crate::io::thermo::ThermoRawReaderType;
 
 #[cfg(feature = "bruker_tdf")]
@@ -61,7 +65,7 @@ pub enum MZReaderType<
     MzML(MzMLReaderType<R, C, D>),
     #[cfg(feature = "mgf")]
     MGF(MGFReaderType<R, C, D>),
-    #[cfg(feature = "thermo")]
+    #[cfg(any(feature = "thermo", feature = "thermo_native"))]
     ThermoRaw(ThermoRawReaderType<C, D>),
     #[cfg(feature = "mzmlb")]
     MzMLb(Box<MzMLbReaderType<C, D>>),
@@ -83,7 +87,7 @@ impl<
             Self::MzML(arg0) => f.debug_tuple("MzML").field(&arg0.source_file_name()).finish(),
             #[cfg(feature = "mgf")]
             Self::MGF(arg0) => f.debug_tuple("MGF").field(&arg0.source_file_name()).finish(),
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             Self::ThermoRaw(arg0) => f.debug_tuple("ThermoRaw").field(&arg0.source_file_name()).finish(),
             #[cfg(feature = "mzmlb")]
             Self::MzMLb(arg0) => f.debug_tuple("MzMLb").field(&arg0.source_file_name()).finish(),
@@ -208,7 +212,7 @@ macro_rules! msfmt_dispatch {
             MZReaderType::MzML($r) => $e,
             #[cfg(feature = "mgf")]
             MZReaderType::MGF($r) => $e,
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw($r) => $e,
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb($r) => $e,
@@ -241,7 +245,7 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MzML(_) => MassSpectrometryFormat::MzML,
             #[cfg(feature = "mgf")]
             MZReaderType::MGF(_) => MassSpectrometryFormat::MGF,
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(_) => MassSpectrometryFormat::ThermoRaw,
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(_) => MassSpectrometryFormat::MzMLb,
@@ -374,7 +378,7 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MzML(r) => r.get_chromatogram_by_id(id),
             #[cfg(feature = "mgf")]
             MZReaderType::MGF(r) => r.get_chromatogram_by_id(id),
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(r) => r.get_chromatogram_by_id(id),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(r) => r.get_chromatogram_by_id(id),
@@ -390,7 +394,7 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MzML(r) => r.get_chromatogram_by_index(index),
             #[cfg(feature = "mgf")]
             MZReaderType::MGF(r) => r.get_chromatogram_by_index(index),
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(r) => r.get_chromatogram_by_index(index),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(r) => r.get_chromatogram_by_index(index),
@@ -406,7 +410,7 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MzML(r) => r.count_chromatograms(),
             #[cfg(feature = "mgf")]
             MZReaderType::MGF(r) => r.count_chromatograms(),
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(r) => r.count_chromatograms(),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(r) => r.count_chromatograms(),
@@ -526,7 +530,7 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::MzML(reader) => reader.construct_index_from_stream(),
             #[cfg(feature = "mgf")]
             MZReaderType::MGF(reader) => reader.construct_index_from_stream(),
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(reader) => reader.construct_index_from_stream(),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(reader) => reader.construct_index_from_stream(),
@@ -564,7 +568,7 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
                 let reader = ImzMLReaderType::open_path(path)?;
                 Ok(Self::IMzML(reader))
             }
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MassSpectrometryFormat::ThermoRaw => {
                 let reader = ThermoRawReaderType::open_path(path)?;
                 Ok(Self::ThermoRaw(reader))
@@ -614,7 +618,7 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
                 let reader = ImzMLReaderType::open_file(source)?;
                 Ok(Self::IMzML(reader))
             }
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MassSpectrometryFormat::ThermoRaw => {
                 let reader = ThermoRawReaderType::open_file(source)?;
                 Ok(Self::ThermoRaw(reader))
@@ -665,7 +669,7 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::MzML(reader) => reader.get_spectrum_by_time(time),
             #[cfg(feature = "mgf")]
             MZReaderType::MGF(reader) => reader.get_spectrum_by_time(time),
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(reader) => reader.get_spectrum_by_time(time),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(reader) => reader.get_spectrum_by_time(time),
@@ -778,7 +782,7 @@ macro_rules! msfmt_dispatch_cap {
             MZReaderType::MGF($r) => {
                 $e?;
             },
-            #[cfg(feature = "thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw($r) => {
                 $e?;
             },
@@ -834,7 +838,7 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::MzML(reader) => IMMZReaderType::MzML(reader.try_into_frame_source()?),
             #[cfg(feature = "mgf")]
             MZReaderType::MGF(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
-            #[cfg(feature="thermo")]
+            #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
             #[cfg(feature="mzmlb")]
             MZReaderType::MzMLb(reader) => IMMZReaderType::MzMLb(Box::new(reader.try_into_frame_source()?)),
@@ -865,7 +869,9 @@ mod async_impl {
         AsyncRandomAccessSpectrumIterator, AsyncSpectrumSource,
     };
 
-    #[cfg(feature = "thermo")]
+    #[cfg(feature = "thermo_native")]
+    use crate::io::thermo_native::AsyncThermoNativeReaderType as AsyncThermoRawReaderType;
+    #[cfg(all(feature = "thermo", not(feature = "thermo_native")))]
     use crate::io::thermo::AsyncThermoRawReaderType;
 
     #[non_exhaustive]
@@ -878,7 +884,7 @@ mod async_impl {
         MzML(AsyncMzMLReaderType<R, C, D>),
         #[cfg(feature = "mgf")]
         MGF(AsyncMGFReaderType<R, C, D>),
-        #[cfg(feature = "thermo")]
+        #[cfg(any(feature = "thermo", feature = "thermo_native"))]
         ThermoRaw(AsyncThermoRawReaderType<C, D>),
     }
 
@@ -898,7 +904,7 @@ mod async_impl {
                 Self::MzML(_) => MassSpectrometryFormat::MzML,
                 #[cfg(feature = "mgf")]
                 Self::MGF(_) => MassSpectrometryFormat::MGF,
-                #[cfg(feature = "thermo")]
+                #[cfg(any(feature = "thermo", feature = "thermo_native"))]
                 Self::ThermoRaw(_) => MassSpectrometryFormat::ThermoRaw,
                 _ => MassSpectrometryFormat::Unknown
             }
@@ -941,7 +947,7 @@ mod async_impl {
                 AsyncMZReaderType::MzML($r) => $e,
                 #[cfg(feature = "mgf")]
                 AsyncMZReaderType::MGF($r) => $e,
-                #[cfg(feature = "thermo")]
+                #[cfg(any(feature = "thermo", feature = "thermo_native"))]
                 AsyncMZReaderType::ThermoRaw($r) => $e,
             }
         };
@@ -1125,10 +1131,10 @@ mod async_impl {
                     Err(io::Error::new(io::ErrorKind::Unsupported, "MzMLb files are not supported in async mode"))
                 },
                 MassSpectrometryFormat::ThermoRaw => {
-                    #[cfg(feature = "thermo")]
+                    #[cfg(any(feature = "thermo", feature = "thermo_native"))]
                     {Ok(Self::ThermoRaw(AsyncThermoRawReaderType::open_path(path).await?))}
-                    #[cfg(not(feature = "thermo"))]
-                    {Err(io::Error::new(io::ErrorKind::Unsupported, "Thermo RAW files are not supported. Enable the 'thermo' feature"))}
+                    #[cfg(not(any(feature = "thermo", feature = "thermo_native")))]
+                    {Err(io::Error::new(io::ErrorKind::Unsupported, "Thermo RAW files are not supported. Enable the 'thermo_native' feature"))}
                 },
                 MassSpectrometryFormat::BrukerTDF => Err(io::Error::new(io::ErrorKind::Unsupported, "Bruker TDF files are not supported in async mode")),
                 _ => Err(io::Error::new(io::ErrorKind::Unsupported, "Unknown file format unsupported")),
@@ -1150,6 +1156,10 @@ mod async_impl {
                 #[cfg(feature = "mzml")]
                 MassSpectrometryFormat::MzML => {
                     Ok(Self::MzML(AsyncMzMLReaderType::open_file(source).await?))
+                },
+                #[cfg(feature = "thermo_native")]
+                MassSpectrometryFormat::ThermoRaw => {
+                    Ok(Self::ThermoRaw(AsyncThermoRawReaderType::open_file(source).await?))
                 },
                 _ => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
