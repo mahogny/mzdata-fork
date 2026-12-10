@@ -2,9 +2,11 @@
 //! quadrupoles): layouts 1 and 15 (fixed 8 byte peaks), 14 and 16 (profile on
 //! a regular mass grid) and 24 (float peaks).
 //!
-//! Layouts 0, 2, 5 and 17 are implemented from the format description alone:
-//! no file using them has been available for validation, so decoding them
-//! logs a one-time warning (see [`validated`]).
+//! No instrument files with layouts 0, 2, 5 or 17 have been available.
+//! Layouts 2 and 17 are checked against synthetic files written by Thermo's
+//! own library (identical to its reader). Layouts 0 and 5 cannot be written
+//! that way, are implemented from the format description alone, and decoding
+//! them logs a one-time warning (see [`validated`]).
 //!
 //! Layout 0 is layout 14 without the intensity exponent. Layout 2 holds one
 //! 16 byte record per peak: a flag byte (0x80: intensity << 8), a 24-bit
@@ -49,11 +51,11 @@ pub const PROFILE_3: u32 = 16;
 pub const LOW_RES_4: u32 = 24;
 /// As [`PROFILE_2`] without the intensity exponent. Not validated.
 pub const PROFILE: u32 = 0;
-/// 16 byte peaks with a 48 bit truncated f64 mass. Not validated.
+/// 16 byte peaks with a 48 bit truncated f64 mass. Validated on synthetic files only.
 pub const HIGH_RES: u32 = 2;
 /// Two calibrated peaks per 10 byte record. Not validated.
 pub const STANDARD_ACCURACY: u32 = 5;
-/// Float (mass, intensity) peaks in segments. Not validated.
+/// Float (mass, intensity) peaks in segments. Validated on synthetic files only.
 pub const LOW_RES_3: u32 = 17;
 
 /// Whether this module decodes the layout.
@@ -64,10 +66,11 @@ pub fn supported(layout: u32) -> bool {
     )
 }
 
-/// Whether the decoder for the layout has been checked against real files
-/// (identical output to Thermo's own reader).
+/// Whether the decoder for the layout has been checked against files
+/// (identical output to Thermo's own reader): instrument files, or for
+/// layouts 2 and 17 synthetic files written by Thermo's library.
 pub fn validated(layout: u32) -> bool {
-    matches!(layout, LOW_RES | LOW_RES_2 | PROFILE_2 | PROFILE_3 | LOW_RES_4)
+    matches!(layout, LOW_RES | LOW_RES_2 | PROFILE_2 | PROFILE_3 | LOW_RES_4 | HIGH_RES | LOW_RES_3)
 }
 
 /// Log, once per layout and process, that an unvalidated decoder is used.
