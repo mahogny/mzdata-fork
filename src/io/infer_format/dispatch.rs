@@ -34,6 +34,20 @@ use crate::io::thermo_native::ThermoNativeReaderType as ThermoRawReaderType;
 #[cfg(all(feature = "thermo", not(feature = "thermo_native")))]
 use crate::io::thermo::ThermoRawReaderType;
 
+#[cfg(feature = "bruker_tsf")]
+use crate::io::tsf::TsfReaderType;
+#[cfg(feature = "agilent")]
+use crate::io::agilent::AgilentReaderType;
+
+#[cfg(feature = "waters")]
+use crate::io::waters::WatersReaderType;
+#[cfg(feature = "shimadzu")]
+use crate::io::shimadzu::ShimadzuReaderType;
+#[cfg(feature = "chemstation")]
+use crate::io::chemstation::ChemStationReaderType;
+#[cfg(feature = "bruker_baf")]
+use crate::io::baf::BafReaderType;
+
 #[cfg(feature = "bruker_tdf")]
 use crate::io::tdf::{TDFSpectrumReaderType, TDFFrameReaderType};
 
@@ -67,6 +81,18 @@ pub enum MZReaderType<
     MGF(MGFReaderType<R, C, D>),
     #[cfg(any(feature = "thermo", feature = "thermo_native"))]
     ThermoRaw(ThermoRawReaderType<C, D>),
+    #[cfg(feature = "bruker_tsf")]
+    BrukerTSF(TsfReaderType<C, D>),
+    #[cfg(feature = "agilent")]
+    AgilentD(AgilentReaderType<C, D>),
+    #[cfg(feature = "waters")]
+    WatersRaw(WatersReaderType<C, D>),
+    #[cfg(feature = "shimadzu")]
+    ShimadzuLCD(ShimadzuReaderType<C, D>),
+    #[cfg(feature = "chemstation")]
+    ChemStation(ChemStationReaderType<C, D>),
+    #[cfg(feature = "bruker_baf")]
+    BrukerBAF(BafReaderType<C, D>),
     #[cfg(feature = "mzmlb")]
     MzMLb(Box<MzMLbReaderType<C, D>>),
     #[cfg(feature = "imzml")]
@@ -89,6 +115,18 @@ impl<
             Self::MGF(arg0) => f.debug_tuple("MGF").field(&arg0.source_file_name()).finish(),
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             Self::ThermoRaw(arg0) => f.debug_tuple("ThermoRaw").field(&arg0.source_file_name()).finish(),
+            #[cfg(feature = "bruker_tsf")]
+            Self::BrukerTSF(arg0) => f.debug_tuple("BrukerTSF").field(&arg0.source_file_name()).finish(),
+            #[cfg(feature = "agilent")]
+            Self::AgilentD(arg0) => f.debug_tuple("AgilentD").field(&arg0.source_file_name()).finish(),
+            #[cfg(feature = "waters")]
+            Self::WatersRaw(arg0) => f.debug_tuple("WatersRaw").field(&arg0.source_file_name()).finish(),
+            #[cfg(feature = "shimadzu")]
+            Self::ShimadzuLCD(arg0) => f.debug_tuple("ShimadzuLCD").field(&arg0.source_file_name()).finish(),
+            #[cfg(feature = "chemstation")]
+            Self::ChemStation(arg0) => f.debug_tuple("ChemStation").field(&arg0.source_file_name()).finish(),
+            #[cfg(feature = "bruker_baf")]
+            Self::BrukerBAF(arg0) => f.debug_tuple("BrukerBAF").field(&arg0.source_file_name()).finish(),
             #[cfg(feature = "mzmlb")]
             Self::MzMLb(arg0) => f.debug_tuple("MzMLb").field(&arg0.source_file_name()).finish(),
             #[cfg(feature = "imzml")]
@@ -214,6 +252,18 @@ macro_rules! msfmt_dispatch {
             MZReaderType::MGF($r) => $e,
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw($r) => $e,
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF($r) => $e,
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD($r) => $e,
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw($r) => $e,
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD($r) => $e,
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation($r) => $e,
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF($r) => $e,
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb($r) => $e,
             #[cfg(feature = "imzml")]
@@ -247,6 +297,18 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MGF(_) => MassSpectrometryFormat::MGF,
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(_) => MassSpectrometryFormat::ThermoRaw,
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF(_) => MassSpectrometryFormat::BrukerTSF,
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD(_) => MassSpectrometryFormat::AgilentD,
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw(_) => MassSpectrometryFormat::WatersRaw,
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD(_) => MassSpectrometryFormat::ShimadzuLCD,
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation(_) => MassSpectrometryFormat::ChemStation,
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF(_) => MassSpectrometryFormat::BrukerBAF,
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(_) => MassSpectrometryFormat::MzMLb,
             #[cfg(feature = "imzml")]
@@ -380,6 +442,18 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MGF(r) => r.get_chromatogram_by_id(id),
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(r) => r.get_chromatogram_by_id(id),
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF(r) => r.get_chromatogram_by_id(id),
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD(r) => r.get_chromatogram_by_id(id),
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw(r) => r.get_chromatogram_by_id(id),
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD(r) => r.get_chromatogram_by_id(id),
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation(r) => r.get_chromatogram_by_id(id),
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF(r) => r.get_chromatogram_by_id(id),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(r) => r.get_chromatogram_by_id(id),
             #[cfg(feature = "bruker_tdf")]
@@ -396,6 +470,18 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MGF(r) => r.get_chromatogram_by_index(index),
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(r) => r.get_chromatogram_by_index(index),
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF(r) => r.get_chromatogram_by_index(index),
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD(r) => r.get_chromatogram_by_index(index),
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw(r) => r.get_chromatogram_by_index(index),
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD(r) => r.get_chromatogram_by_index(index),
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation(r) => r.get_chromatogram_by_index(index),
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF(r) => r.get_chromatogram_by_index(index),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(r) => r.get_chromatogram_by_index(index),
             #[cfg(feature = "bruker_tdf")]
@@ -412,6 +498,18 @@ impl<R: io::Read + io::Seek,
             MZReaderType::MGF(r) => r.count_chromatograms(),
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(r) => r.count_chromatograms(),
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF(r) => r.count_chromatograms(),
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD(r) => r.count_chromatograms(),
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw(r) => r.count_chromatograms(),
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD(r) => r.count_chromatograms(),
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation(r) => r.count_chromatograms(),
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF(r) => r.count_chromatograms(),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(r) => r.count_chromatograms(),
             #[cfg(feature = "bruker_tdf")]
@@ -532,6 +630,18 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::MGF(reader) => reader.construct_index_from_stream(),
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(reader) => reader.construct_index_from_stream(),
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF(reader) => reader.construct_index_from_stream(),
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD(reader) => reader.construct_index_from_stream(),
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw(reader) => reader.construct_index_from_stream(),
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD(reader) => reader.construct_index_from_stream(),
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation(reader) => reader.construct_index_from_stream(),
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF(reader) => reader.construct_index_from_stream(),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(reader) => reader.construct_index_from_stream(),
             #[cfg(feature = "imzml")]
@@ -572,6 +682,36 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MassSpectrometryFormat::ThermoRaw => {
                 let reader = ThermoRawReaderType::open_path(path)?;
                 Ok(Self::ThermoRaw(reader))
+            }
+            #[cfg(feature = "bruker_tsf")]
+            MassSpectrometryFormat::BrukerTSF => {
+                let reader = TsfReaderType::open_path(path)?;
+                Ok(Self::BrukerTSF(reader))
+            }
+            #[cfg(feature = "agilent")]
+            MassSpectrometryFormat::AgilentD => {
+                let reader = AgilentReaderType::open_path(path)?;
+                Ok(Self::AgilentD(reader))
+            }
+            #[cfg(feature = "waters")]
+            MassSpectrometryFormat::WatersRaw => {
+                let reader = WatersReaderType::open_path(path)?;
+                Ok(Self::WatersRaw(reader))
+            }
+            #[cfg(feature = "shimadzu")]
+            MassSpectrometryFormat::ShimadzuLCD => {
+                let reader = ShimadzuReaderType::open_path(path)?;
+                Ok(Self::ShimadzuLCD(reader))
+            }
+            #[cfg(feature = "chemstation")]
+            MassSpectrometryFormat::ChemStation => {
+                let reader = ChemStationReaderType::open_path(path)?;
+                Ok(Self::ChemStation(reader))
+            }
+            #[cfg(feature = "bruker_baf")]
+            MassSpectrometryFormat::BrukerBAF => {
+                let reader = BafReaderType::open_path(path)?;
+                Ok(Self::BrukerBAF(reader))
             }
             #[cfg(feature = "mzmlb")]
             MassSpectrometryFormat::MzMLb => {
@@ -671,6 +811,18 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::MGF(reader) => reader.get_spectrum_by_time(time),
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(reader) => reader.get_spectrum_by_time(time),
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF(reader) => reader.get_spectrum_by_time(time),
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD(reader) => reader.get_spectrum_by_time(time),
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw(reader) => reader.get_spectrum_by_time(time),
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD(reader) => reader.get_spectrum_by_time(time),
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation(reader) => reader.get_spectrum_by_time(time),
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF(reader) => reader.get_spectrum_by_time(time),
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb(reader) => reader.get_spectrum_by_time(time),
             #[cfg(feature = "imzml")]
@@ -786,6 +938,30 @@ macro_rules! msfmt_dispatch_cap {
             MZReaderType::ThermoRaw($r) => {
                 $e?;
             },
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF($r) => {
+                $e?;
+            },
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD($r) => {
+                $e?;
+            },
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw($r) => {
+                $e?;
+            },
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD($r) => {
+                $e?;
+            },
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation($r) => {
+                $e?;
+            },
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF($r) => {
+                $e?;
+            },
             #[cfg(feature = "mzmlb")]
             MZReaderType::MzMLb($r) => {
                 $e?;
@@ -840,6 +1016,18 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::MGF(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
             #[cfg(any(feature = "thermo", feature = "thermo_native"))]
             MZReaderType::ThermoRaw(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
+            #[cfg(feature = "bruker_tsf")]
+            MZReaderType::BrukerTSF(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
+            #[cfg(feature = "agilent")]
+            MZReaderType::AgilentD(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
+            #[cfg(feature = "waters")]
+            MZReaderType::WatersRaw(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
+            #[cfg(feature = "shimadzu")]
+            MZReaderType::ShimadzuLCD(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
+            #[cfg(feature = "chemstation")]
+            MZReaderType::ChemStation(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
+            #[cfg(feature = "bruker_baf")]
+            MZReaderType::BrukerBAF(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
             #[cfg(feature="mzmlb")]
             MZReaderType::MzMLb(reader) => IMMZReaderType::MzMLb(Box::new(reader.try_into_frame_source()?)),
             #[cfg(feature = "imzml")]

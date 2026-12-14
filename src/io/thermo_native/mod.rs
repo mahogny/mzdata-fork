@@ -20,6 +20,7 @@
 //! # }
 //! ```
 pub mod bytes;
+pub mod centroid;
 pub mod device;
 pub mod file;
 pub mod filter;

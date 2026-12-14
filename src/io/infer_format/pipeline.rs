@@ -36,6 +36,21 @@ use crate::spectrum::MultiLayerSpectrum;
 #[cfg(feature = "thermo")]
 use crate::io::thermo::ThermoRawReaderType;
 
+#[cfg(feature = "bruker_tsf")]
+use crate::io::tsf::TsfReaderType;
+
+#[cfg(feature = "agilent")]
+use crate::io::agilent::AgilentReaderType;
+
+#[cfg(feature = "waters")]
+use crate::io::waters::WatersReaderType;
+#[cfg(feature = "shimadzu")]
+use crate::io::shimadzu::ShimadzuReaderType;
+#[cfg(feature = "chemstation")]
+use crate::io::chemstation::ChemStationReaderType;
+#[cfg(feature = "bruker_baf")]
+use crate::io::baf::BafReaderType;
+
 #[cfg(feature = "bruker_tdf")]
 use crate::io::tdf::TDFSpectrumReaderType;
 
@@ -323,6 +338,48 @@ pub trait MassSpectrometryReadWriteProcess<
                     #[cfg(feature = "thermo")]
                     MassSpectrometryFormat::ThermoRaw => {
                         let reader = ThermoRawReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
+                    #[cfg(feature = "agilent")]
+                    MassSpectrometryFormat::AgilentD => {
+                        let reader: AgilentReaderType<C, D> = AgilentReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
+                    #[cfg(feature = "waters")]
+                    MassSpectrometryFormat::WatersRaw => {
+                        let reader: WatersReaderType<C, D> = WatersReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
+                    #[cfg(feature = "shimadzu")]
+                    MassSpectrometryFormat::ShimadzuLCD => {
+                        let reader: ShimadzuReaderType<C, D> = ShimadzuReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
+                    #[cfg(feature = "chemstation")]
+                    MassSpectrometryFormat::ChemStation => {
+                        let reader: ChemStationReaderType<C, D> = ChemStationReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
+                    #[cfg(feature = "bruker_baf")]
+                    MassSpectrometryFormat::BrukerBAF => {
+                        let reader: BafReaderType<C, D> = BafReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
+                    #[cfg(feature = "bruker_tsf")]
+                    MassSpectrometryFormat::BrukerTSF => {
+                        let reader: TsfReaderType<C, D> = TsfReaderType::new(&read_path)?;
                         let reader = self.transform_reader(reader, format)?;
                         self.open_writer(reader, format, write_path)?;
                         Ok(())

@@ -32,6 +32,23 @@ use crate::io::imzml::is_imzml;
 #[cfg(feature = "bruker_tdf")]
 use crate::io::tdf::is_tdf;
 
+#[cfg(feature = "bruker_tsf")]
+use crate::io::tsf::is_tsf;
+
+#[cfg(feature = "agilent")]
+use crate::io::agilent::is_agilent_d;
+
+#[cfg(feature = "waters")]
+use crate::io::waters::is_waters_raw;
+
+#[cfg(feature = "shimadzu")]
+use crate::io::shimadzu::is_shimadzu_lcd;
+
+#[cfg(feature = "chemstation")]
+use crate::io::chemstation::is_chemstation;
+#[cfg(feature = "bruker_baf")]
+use crate::io::baf::is_baf;
+
 /// Mass spectrometry file formats that [`mzdata`](crate)
 /// supports
 #[non_exhaustive]
@@ -43,6 +60,12 @@ pub enum MassSpectrometryFormat {
     MzMLb,
     ThermoRaw,
     BrukerTDF,
+    BrukerTSF,
+    AgilentD,
+    WatersRaw,
+    ShimadzuLCD,
+    ChemStation,
+    BrukerBAF,
     IMzML,
     Unknown,
 }
@@ -75,6 +98,24 @@ impl MassSpectrometryFormat {
             }
             MassSpectrometryFormat::BrukerTDF => {
                 ControlledVocabulary::MS.const_param_ident("Bruker TDF format", 1002817)
+            }
+            MassSpectrometryFormat::BrukerTSF => {
+                ControlledVocabulary::MS.const_param_ident("Bruker TSF format", 1003282)
+            }
+            MassSpectrometryFormat::AgilentD => {
+                ControlledVocabulary::MS.const_param_ident("Agilent MassHunter format", 1001509)
+            }
+            MassSpectrometryFormat::WatersRaw => {
+                ControlledVocabulary::MS.const_param_ident("Waters raw format", 1000526)
+            }
+            MassSpectrometryFormat::ShimadzuLCD => {
+                ControlledVocabulary::MS.const_param_ident("Shimadzu Biotech LCD format", 1003009)
+            }
+            MassSpectrometryFormat::ChemStation => {
+                ControlledVocabulary::MS.const_param_ident("mass spectrometer file format", 1000560)
+            }
+            MassSpectrometryFormat::BrukerBAF => {
+                ControlledVocabulary::MS.const_param_ident("Bruker BAF format", 1000815)
             }
             MassSpectrometryFormat::Unknown => return None,
         };
@@ -118,11 +159,30 @@ pub fn infer_from_path<P: Into<path::PathBuf>>(path: P) -> (MassSpectrometryForm
     let path: path::PathBuf = path.into();
     if path.is_dir() {
         #[cfg(feature = "bruker_tdf")]
-        if is_tdf(path) {
+        if is_tdf(&path) {
             return (MassSpectrometryFormat::BrukerTDF, false);
-        } else {
-            return (MassSpectrometryFormat::Unknown, false);
         }
+        #[cfg(feature = "bruker_tsf")]
+        if is_tsf(&path) {
+            return (MassSpectrometryFormat::BrukerTSF, false);
+        }
+        #[cfg(feature = "bruker_baf")]
+        if is_baf(&path) {
+            return (MassSpectrometryFormat::BrukerBAF, false);
+        }
+        #[cfg(feature = "agilent")]
+        if is_agilent_d(&path) {
+            return (MassSpectrometryFormat::AgilentD, false);
+        }
+        #[cfg(feature = "waters")]
+        if is_waters_raw(&path) {
+            return (MassSpectrometryFormat::WatersRaw, false);
+        }
+        #[cfg(feature = "chemstation")]
+        if is_chemstation(&path) {
+            return (MassSpectrometryFormat::ChemStation, false);
+        }
+        return (MassSpectrometryFormat::Unknown, false);
     }
     let (is_gzipped, path) = is_gzipped_extension(path);
     if let Some(ext) = path.extension() {
@@ -138,6 +198,12 @@ pub fn infer_from_path<P: Into<path::PathBuf>>(path: P) -> (MassSpectrometryForm
                 "raw" => MassSpectrometryFormat::ThermoRaw,
                 #[cfg(feature = "imzml")]
                 "imzml" => MassSpectrometryFormat::IMzML,
+                #[cfg(feature = "shimadzu")]
+                "lcd" if is_shimadzu_lcd(&path) => MassSpectrometryFormat::ShimadzuLCD,
+                #[cfg(feature = "chemstation")]
+                "ms" if is_chemstation(&path) => MassSpectrometryFormat::ChemStation,
+                #[cfg(feature = "bruker_baf")]
+                "baf" if is_baf(&path) => MassSpectrometryFormat::BrukerBAF,
                 _ => MassSpectrometryFormat::Unknown,
             };
             (form, is_gzipped)

@@ -308,6 +308,7 @@ const ISOLATION_WIDTH_KEYS: [&str; 9] = [
 ];
 
 /// A Thermo RAW file reader that does not depend on the .NET runtime.
+#[derive(Clone)]
 pub struct ThermoNativeReaderType<
     C: CentroidLike + From<CentroidPeak> = CentroidPeak,
     D: DeconvolutedCentroidLike = DeconvolutedPeak,
@@ -345,6 +346,19 @@ impl<C: CentroidLike + From<CentroidPeak>, D: DeconvolutedCentroidLike> ThermoNa
         let location = format!("file://{}", path.canonicalize()?.parent().unwrap().display());
         let sha1 = crate::io::utils::checksum_file(&path)?;
         let mut this = Self::build(raw, name, Some(location), Some(sha1))?;
+        this.path = Some(path);
+        Ok(this)
+    }
+
+    /// Open a file by path without computing its SHA-1 checksum, which reads
+    /// the whole file; the file description then carries no checksum.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_without_checksum<P: Into<PathBuf>>(path: P) -> io::Result<Self> {
+        let path: PathBuf = path.into();
+        let raw = RawFile::open_path(&path)?;
+        let name = path.file_name().map(|s| s.to_string_lossy().to_string());
+        let location = format!("file://{}", path.canonicalize()?.parent().unwrap().display());
+        let mut this = Self::build(raw, name, Some(location), None)?;
         this.path = Some(path);
         Ok(this)
     }
@@ -427,7 +441,10 @@ impl<C: CentroidLike + From<CentroidPeak>, D: DeconvolutedCentroidLike> ThermoNa
         self.ms_levels.is_empty()
     }
 
-    /// Whether profile spectra are replaced by the instrument's centroids.
+    /// Whether profile spectra are replaced by centroids: the instrument's
+    /// own for FT profile scans, and for other profile scans (ion trap,
+    /// legacy formats) centroids computed as Thermo's library computes them
+    /// (see [`super::centroid`]).
     pub fn get_centroiding(&self) -> bool {
         self.centroiding
     }
@@ -896,8 +913,15 @@ impl<C: CentroidLike + From<CentroidPeak>, D: DeconvolutedCentroidLike> ThermoNa
 
         if !matches!(self.detail_level, DetailLevel::MetadataOnly) {
             let (mz, intensity) = if self.centroiding && !is_centroid {
-                let peaks = self.raw.label_peaks(scan)?;
-                (peaks.iter().map(|p| p.mass).collect(), peaks.iter().map(|p| p.intensity).collect())
+                if idx.packet_layout() == super::packets::FT_PROFILE {
+                    // FT scans carry the instrument's own centroids
+                    let peaks = self.raw.label_peaks(scan)?;
+                    (peaks.iter().map(|p| p.mass).collect(), peaks.iter().map(|p| p.intensity).collect())
+                } else {
+                    // other profile scans store none: compute them as
+                    // Thermo's library does
+                    self.raw.computed_centroids(scan)?.unwrap_or_default()
+                }
             } else {
                 let pts = self.raw.scan_points(scan)?;
                 (pts.mz, pts.intensity)

@@ -79,6 +79,23 @@ pub mod thermo;
 #[cfg(feature = "thermo_native")]
 pub mod thermo_native;
 
+#[cfg(feature = "bruker_tsf")]
+pub mod tsf;
+
+#[cfg(any(feature = "bruker_baf", feature = "bruker_tsf"))]
+pub(crate) mod bruker_tof;
+
+#[cfg(feature = "agilent")]
+pub mod agilent;
+#[cfg(feature = "waters")]
+pub mod waters;
+#[cfg(feature = "shimadzu")]
+pub mod shimadzu;
+#[cfg(feature = "chemstation")]
+pub mod chemstation;
+#[cfg(feature = "bruker_baf")]
+pub mod baf;
+
 #[cfg(any(feature = "thermo", feature = "doc-only"))]
 pub use thermo::ThermoRawReader;
 

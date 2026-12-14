@@ -18,6 +18,7 @@ pub struct TrailerValue {
     pub text: String,
 }
 
+#[derive(Clone)]
 pub struct RawFile {
     pub src: Arc<dyn ByteSource>,
     pub preamble: RawFilePreamble,
@@ -163,6 +164,36 @@ impl RawFile {
             }
             _ => unreachable!(),
         }
+    }
+
+    /// The run's centroiding tolerance (run header tolerance unit and mass
+    /// resolution).
+    pub fn centroid_parameters(&self) -> io::Result<super::centroid::CentroidParameters> {
+        let d = self.ms_required()?;
+        Ok(super::centroid::CentroidParameters {
+            unit: super::centroid::ToleranceUnit::from_code(d.run_header.s.tolerance_unit),
+            resolution: d.run_header.s.mass_resolution,
+        })
+    }
+
+    /// Centroids computed from the profile of a profile scan, as Thermo's
+    /// library computes them; `None` for scans that are not profile scans.
+    pub fn computed_centroids(&self, scan: i32) -> io::Result<Option<(Vec<f64>, Vec<f64>)>> {
+        let packet_type = self.scan_index(scan)?.packet_type;
+        if !super::centroid::is_profile_packet_type(packet_type) {
+            return Ok(None);
+        }
+        let params = self.centroid_parameters()?;
+        let pts = self.scan_points(scan)?;
+        let lows: Vec<f64> = match self.advanced_packet(scan)? {
+            Some(p) if p.segment_ranges.len() == pts.segment_lengths.len() => {
+                p.segment_ranges.iter().map(|r| r.0 as f64).collect()
+            }
+            _ => Vec::new(),
+        };
+        super::centroid::centroid_profile(&pts.mz, &pts.intensity, &pts.segment_lengths, &lows, &params)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("scan {scan}: {e}")))
     }
 
     /// Centroid ("label") peaks; for profile FT scans these are the

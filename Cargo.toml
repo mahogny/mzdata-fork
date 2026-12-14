@@ -18,6 +18,10 @@ name = "mzdata"
 # src = "src/main.rs"
 
 [[example]]
+name = "thermo_native_centroid_compare"
+required-features = ["thermo_native", "thermo"]
+
+[[example]]
 name = "thermo_native_compare"
 required-features = ["thermo_native", "thermo"]
 
@@ -48,6 +52,30 @@ required-features = ["thermo_native"]
 [[example]]
 name = "thermo_native_method"
 required-features = ["thermo_native"]
+
+[[example]]
+name = "agilent_compare"
+required-features = ["agilent"]
+
+[[example]]
+name = "waters_compare"
+required-features = ["waters"]
+
+[[example]]
+name = "shimadzu_compare"
+required-features = ["shimadzu"]
+
+[[example]]
+name = "chemstation_compare"
+required-features = ["chemstation"]
+
+[[example]]
+name = "baf_compare"
+required-features = ["bruker_baf", "bruker_tsf"]
+
+[[example]]
+name = "tsf_compare"
+required-features = ["bruker_tsf"]
 
 [[example]]
 name = "async_mzcat"
@@ -140,6 +168,19 @@ thermo = [
     "checksum",
     "tokio?/rt",
 ]
+
+# Pure Rust Agilent MassHunter .d reader.
+agilent = ["dep:quick-xml", "checksum"]
+waters = ["checksum"]
+# Pure Rust Shimadzu LabSolutions .lcd reader.
+shimadzu = ["checksum", "dep:cfb"]
+# Pure Rust Agilent ChemStation MSD (.MS) reader.
+chemstation = ["checksum"]
+# Pure Rust Bruker BAF reader.
+bruker_baf = ["dep:rusqlite", "checksum"]
+
+# Pure Rust Bruker TSF reader (timsTOF data without ion mobility).
+bruker_tsf = ["dep:rusqlite", "dep:zstd", "checksum"]
 
 bruker_tdf = [
     "dep:timsrust",
