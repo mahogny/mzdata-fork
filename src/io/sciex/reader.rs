@@ -236,7 +236,8 @@ impl<C: CentroidLike + From<CentroidPeak>, D: DeconvolutedCentroidLike> SciexRea
         let exp = sample.experiments[e.experiment - 1].clone();
         let ms_level = exp.kind.ms_level().unwrap();
         let precursor_mz = sample.precursor_mz(e.cycle, e.experiment);
-        let calibration = sample.calibration.unwrap();
+        let swath_window = sample.swath_window(e.experiment);
+        let calibration = sample.calibration_for(e.record).unwrap();
         let number = sample.number;
 
         let mut spec = MultiLayerSpectrum::<C, D>::default();
@@ -262,14 +263,29 @@ impl<C: CentroidLike + From<CentroidPeak>, D: DeconvolutedCentroidLike> SciexRea
         scan.scan_windows.push(ScanWindow::new(exp.scan_low as f32, exp.scan_high as f32));
         if ms_level > 1 {
             let mut prec = Precursor::default();
-            if let Some(mz) = precursor_mz {
+            if let Some((low, high)) = swath_window {
+                let mid = (low + high) / 2.0;
+                prec.add_ion(SelectedIon { mz: mid, ..Default::default() });
+                prec.isolation_window.target = mid as f32;
+                prec.isolation_window.lower_bound = low as f32;
+                prec.isolation_window.upper_bound = high as f32;
+                prec.isolation_window.flags = IsolationWindowState::Complete;
+            } else if let Some(mz) = precursor_mz {
                 prec.add_ion(SelectedIon { mz, ..Default::default() });
-                // The isolation width is in the method's mass range, which is
-                // not decoded yet; only the target is reported.
                 prec.isolation_window.target = mz as f32;
-                prec.isolation_window.flags = IsolationWindowState::Explicit;
+                match exp.isolation_half_width() {
+                    Some(w) => {
+                        prec.isolation_window.lower_bound = (mz - w) as f32;
+                        prec.isolation_window.upper_bound = (mz + w) as f32;
+                        prec.isolation_window.flags = IsolationWindowState::Complete;
+                    }
+                    None => prec.isolation_window.flags = IsolationWindowState::Explicit,
+                }
             }
             prec.activation.methods_mut().push(DissociationMethodTerm::BeamTypeCollisionInducedDissociation);
+            if let Some(ce) = exp.collision_energy() {
+                prec.activation.energy = ce;
+            }
             desc.precursor.push(prec);
         }
 
@@ -317,8 +333,22 @@ impl<C: CentroidLike + From<CentroidPeak>, D: DeconvolutedCentroidLike> SciexRea
         let complete = sample.records.len() / n_exp * n_exp;
         let records = &sample.records[..complete];
         let times: Vec<f64> = records.iter().map(|r| r.time_ms / 60000.0).collect();
-        let values: Vec<f32> =
-            records.iter().map(|r| if bpc { r.base_peak_intensity } else { r.tic } as f32).collect();
+        // The summary fields of scans not acquired can hold leftover values
+        // (a base peak of 1). The vendor library reports 0 for an empty
+        // record inside the scan file, but keeps the stored values of one
+        // whose offset lies past its end (seen at the end of a ZenoTOF run).
+        let values: Vec<f32> = records
+            .iter()
+            .map(|r| {
+                if r.size == 0 && self.wiff.in_scan_file(r) {
+                    0.0
+                } else if bpc {
+                    r.base_peak_intensity as f32
+                } else {
+                    r.tic as f32
+                }
+            })
+            .collect();
         let mut arrays = BinaryArrayMap::default();
         arrays.add(f64_array(&ArrayType::TimeArray, Unit::Minute, &times)?);
         arrays.add(f32_array(&ArrayType::IntensityArray, Unit::DetectorCounts, &values)?);

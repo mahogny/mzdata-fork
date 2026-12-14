@@ -17,39 +17,60 @@
 //!   start time in ms (`f64` at 0x08), total ion current (`f64` at 0x12) and
 //!   base peak intensity (`f64` at 0x1a).
 //! - `TOFCalibrationData`: the calibration pair $(A, B)$ as `f64` at 32 and
-//!   40; `TDCInfo`: the TDC bin width $t$ in ns as `f64` at 32.
+//!   40, then (TripleTOF and ZenoTOF) a `u32` count at 52 and 20 byte
+//!   entries from 56, one $(A, B)$ per record, used when the count equals
+//!   the number of records; `TDCInfo`: the TDC bin width $t$ in ns as `f64`
+//!   at 32.
 //! - `DDERealTimeData`: a 32 byte header, then per cycle one 32 byte slot
 //!   for every experiment after the first, starting with the precursor m/z
 //!   (`f64`).
 //!
 //! The method (`MethodSubtree/Method1/DeviceMethod0/Period0/Experiment<n>`)
-//! gives per experiment its kind (`ExperimentHeader` `u32` at 176: 1 TOF MS,
-//! 5 TOF product ion), the point step (`ExperimentHeaderEx` `u32` at 0x38)
-//! and the scan window (`f64` at 0x42 and 0x4a), and the ion source
-//! parameters (`IonSourceParamsTable`), whose ion spray voltage sign gives
-//! the polarity.
+//! gives per experiment its kind (`ExperimentHeader` `u16` at 122: 8 TOF MS,
+//! 9 TOF product ion), the point step (`ExperimentHeaderEx` `u32` at 0x38)
+//! and the scan window (`f64` at 0x42 and 0x4a), the compound dependent
+//! parameters (`MassRangeEx`, or `MassRange0/CompoundDepParams` on the
+//! QSTAR) with the collision energy `CE`, and the ion source parameters
+//! (`IonSourceParamsTable`), whose ion spray voltage sign gives the
+//! polarity. The `u16` at `ExperimentHeader` offset 58 follows the isolation
+//! width of data dependent scans (0: $\pm 1$, 1: $\pm 0.5$; the meaning of
+//! the field is not known). SWATH windows are in `DeviceMethod0/SWATHMethod`.
 //!
 //! Blocks are decoded by [`decode_block`]; m/z values follow
 //! [`TofCalibration`]. Spectra are reported as the vendor library reports
 //! them: the non-zero points with a zero between separated runs, and scans
-//! without signal dropped.
+//! without signal dropped. The TIC and base peak chromatograms come from the
+//! `Idx` summary fields, one point per record of the complete cycles.
 //!
 //! # Verified
 //!
-//! Against ProteoWizard (vendor library) profile mzML of a QSTAR Elite DDA
-//! file: all 2235 spectra, with equal point counts and intensities, m/z
-//! within 0.005 ppm, scan start times, MS levels and all 108 precursor m/z.
+//! Against ProteoWizard (vendor library) profile mzML: every spectrum, with
+//! equal point counts and intensities, scan start times, MS levels,
+//! polarity, precursor m/z, isolation windows, activation, and both
+//! chromatograms, for
+//!
+//! | instrument | acquisition | spectra | worst m/z error |
+//! |---|---|---|---|
+//! | QSTAR Elite | DDA | 2235 | 0.005 ppm |
+//! | TripleTOF 5600 | DDA | 6268 | 0.0001 ppm |
+//! | TripleTOF 6600 | DDA | 23402 | 0.0001 ppm |
+//! | ZenoTOF 7600 | SWATH | 33195 | 0.0001 ppm |
+//! | ZenoTOF 7600 | DDA (EAD method) | 5905 | 0.0002 ppm |
 //!
 //! # Not supported or not known
 //!
 //! - files without TOF calibration (triple quadrupole and QTRAP data,
-//!   including MRM); experiment kinds other than 1 and 5 are skipped;
+//!   including MRM); experiment kinds other than 8 and 9 are skipped;
 //! - methods with more than one period; files with more than one sample are
 //!   read, but later samples have not been checked;
-//! - the isolation width, the collision energy and the precursor charge;
+//! - the precursor charge, rolling collision energy, and isolation width
+//!   codes other than 0 and 1;
 //! - negative polarity (only positive ion spray voltages have been seen);
 //! - the instrument model;
-//! - `.wiff2` files.
+//! - `.wiff2` files. Their `.wiff.scan` blocks use the same token language
+//!   (behind a protobuf preamble holding the calibration pair), but scan
+//!   times, MS levels, precursors and the m/z constants are in the `.wiff2`
+//!   file, an encrypted SQLite database.
 pub mod wiff;
 mod reader;
 

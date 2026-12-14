@@ -72,15 +72,16 @@ impl IdxRecord {
     }
 }
 
-/// The kind of an experiment, from `ExperimentHeader` offset 176.
+/// The kind of an experiment, from the `u16` at `ExperimentHeader` offset
+/// 122 (the same on the QSTAR, TripleTOF 5600 and 6600 and ZenoTOF 7600).
 ///
 /// Only the values seen with a reference are named; others are kept as
 /// [`ExperimentKind::Other`] and their scans are skipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExperimentKind {
-    /// TOF MS survey scan (value 1).
+    /// TOF MS scan (value 8).
     TofMs,
-    /// TOF product ion scan (value 5).
+    /// TOF product ion scan (value 9).
     TofProductIon,
     Other(u32),
 }
@@ -88,8 +89,8 @@ pub enum ExperimentKind {
 impl ExperimentKind {
     fn from_code(v: u32) -> Self {
         match v {
-            1 => Self::TofMs,
-            5 => Self::TofProductIon,
+            8 => Self::TofMs,
+            9 => Self::TofProductIon,
             v => Self::Other(v),
         }
     }
@@ -121,6 +122,32 @@ impl MethodParameter {
     }
 }
 
+/// The named parameters in a stream that packs them like `ParameterData`
+/// (`u16` byte length, UTF-16 name, `f32` start, `f32` stop) between other
+/// fields (`MassRangeEx`). Names are taken to be short upper case ASCII.
+fn scan_parameters(b: &[u8]) -> Vec<MethodParameter> {
+    let mut out = Vec::new();
+    let mut i = STREAM_HEADER;
+    while i + 4 <= b.len() {
+        let n = u16::from_le_bytes([b[i], b[i + 1]]) as usize;
+        if (2..=16).contains(&n) && n.is_multiple_of(2) && i + 2 + n + 8 <= b.len() {
+            let raw = &b[i + 2..i + 2 + n];
+            let ok = raw.chunks_exact(2).all(|c| c[1] == 0 && (c[0].is_ascii_uppercase() || c[0].is_ascii_digit()))
+                && raw[0].is_ascii_uppercase();
+            if ok {
+                let name: String = raw.chunks_exact(2).map(|c| c[0] as char).collect();
+                let start = f32::from_le_bytes(b[i + 2 + n..i + 6 + n].try_into().unwrap());
+                let stop = f32::from_le_bytes(b[i + 6 + n..i + 10 + n].try_into().unwrap());
+                out.push(MethodParameter { name, start, stop });
+                i += 2 + n + 8;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// One experiment of the acquisition method (period 1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Experiment {
@@ -131,9 +158,33 @@ pub struct Experiment {
     pub scan_low: f64,
     pub scan_high: f64,
     pub ion_source: Vec<MethodParameter>,
+    /// Compound dependent parameters (`DP`, `CE`, ...) of the first mass
+    /// range.
+    pub parameters: Vec<MethodParameter>,
+    /// The `u16` at `ExperimentHeader` offset 58, which follows the
+    /// isolation width of data dependent product ion scans (see
+    /// [`Experiment::isolation_half_width`]).
+    pub isolation_code: u16,
 }
 
 impl Experiment {
+    /// The isolation half width of a data dependent product ion scan. Only
+    /// the two values seen with a reference are mapped: 0 gives 1 (QSTAR
+    /// Elite, TripleTOF 5600) and 1 gives 0.5 (TripleTOF 6600, ZenoTOF 7600).
+    pub fn isolation_half_width(&self) -> Option<f64> {
+        match self.isolation_code {
+            0 => Some(1.0),
+            1 => Some(0.5),
+            _ => None,
+        }
+    }
+
+    /// The collision energy, if the method sets one (0 means none, as with
+    /// rolling collision energy, whose values are not decoded).
+    pub fn collision_energy(&self) -> Option<f32> {
+        self.parameters.iter().find(|p| p.name == "CE").map(|p| p.start.abs()).filter(|v| *v > 0.0)
+    }
+
     /// The polarity from the sign of the ion spray voltage (`IS`), if the
     /// method stores one. Only positive voltages have been seen with a
     /// reference.
@@ -170,7 +221,12 @@ pub struct WiffSample {
     pub number: usize,
     pub records: Vec<IdxRecord>,
     pub experiments: Vec<Experiment>,
+    /// The sample's first calibration pair; see [`WiffSample::calibration_for`].
     pub calibration: Option<TofCalibration>,
+    /// SWATH isolation windows `(low, high)`, for experiments 2 onwards.
+    pub swath_windows: Vec<(f64, f64)>,
+    /// `TOFCalibrationData`, for the per scan calibration table.
+    calibration_table: Vec<u8>,
     /// `DDERealTimeData`: per cycle, one precursor slot for every experiment
     /// after the first.
     dde: Vec<u8>,
@@ -181,6 +237,29 @@ impl WiffSample {
     pub fn cycle_experiment(&self, record: usize) -> (usize, usize) {
         let n = self.experiments.len().max(1);
         (record / n + 1, record % n + 1)
+    }
+
+    /// The calibration of an `Idx` record. `TOFCalibrationData` holds, after
+    /// its first pair, a `u32` 0 and a `u32` record count, then one 20 byte
+    /// entry per `Idx` record (`f64` A, `f64` B, `u32`); entries of scans
+    /// that were not acquired hold leftover bytes. Without such a table (the
+    /// QSTAR stores only the first pair) the first pair applies to all.
+    pub fn calibration_for(&self, record: usize) -> Option<TofCalibration> {
+        let base = self.calibration?;
+        let t = &self.calibration_table;
+        let count = u32_at(t, STREAM_HEADER + 20).ok()? as usize;
+        if count == self.records.len() {
+            let at = STREAM_HEADER + 24 + 20 * record;
+            if let (Ok(a), Ok(b)) = (f64_at(t, at), f64_at(t, at + 8)) {
+                return Some(TofCalibration { a, b, ..base });
+            }
+        }
+        Some(base)
+    }
+
+    /// The SWATH isolation window `(low, high)` of an experiment, if any.
+    pub fn swath_window(&self, experiment: usize) -> Option<(f64, f64)> {
+        experiment.checked_sub(2).and_then(|k| self.swath_windows.get(k).copied())
     }
 
     /// The stored precursor m/z of a data dependent scan, if any.
@@ -199,6 +278,8 @@ pub struct WiffFile {
     pub path: PathBuf,
     pub scan_path: PathBuf,
     pub samples: Vec<WiffSample>,
+    /// The length of the `.wiff.scan` file in bytes.
+    pub scan_len: u64,
     scan: File,
 }
 
@@ -264,8 +345,21 @@ fn read_experiments(cfb: &mut Cfb) -> io::Result<Vec<Experiment>> {
         for (_, p) in numbered(&children(cfb, &table), "Parameter") {
             ion_source.push(MethodParameter::parse(&read_stream(cfb, &format!("{table}/{p}/ParameterData"))?)?);
         }
+        let mut parameters = Vec::new();
+        let range_ex = format!("{base}/MassRangeEx/MassRangeEx");
+        if cfb.is_stream(&range_ex) {
+            parameters = scan_parameters(&read_stream(cfb, &range_ex)?);
+        }
+        if parameters.is_empty() {
+            let table = format!("{base}/MassRange0/CompoundDepParams");
+            for (_, p) in numbered(&children(cfb, &table), "Parameter") {
+                parameters.push(MethodParameter::parse(&read_stream(cfb, &format!("{table}/{p}/ParameterData"))?)?);
+            }
+        }
         out.push(Experiment {
-            kind: ExperimentKind::from_code(u32_at(&header, 176)?),
+            parameters,
+            isolation_code: u16_at(&header, 58)?,
+            kind: ExperimentKind::from_code(u16_at(&header, 122)? as u32),
             step: u32_at(&ex, 0x38)?,
             scan_low: f64_at(&ex, 0x42)?,
             scan_high: f64_at(&ex, 0x4a)?,
@@ -278,19 +372,37 @@ fn read_experiments(cfb: &mut Cfb) -> io::Result<Vec<Experiment>> {
     Ok(out)
 }
 
-fn read_calibration(cfb: &mut Cfb, sample: &str) -> io::Result<Option<TofCalibration>> {
+/// The isolation windows of a SWATH method (`DeviceMethod0/SWATHMethod`):
+/// a `u16` count at 38, then 20 byte entries (`f64` low, `f64` high, `u32`)
+/// from 40, one per product ion experiment in order. Methods that are not
+/// SWATH have a stream of at most 40 bytes, or a count of 0.
+fn read_swath_windows(cfb: &mut Cfb) -> io::Result<Vec<(f64, f64)>> {
+    let path = "/MethodSubtree/Method1/DeviceMethod0/SWATHMethod";
+    if !cfb.is_stream(path) {
+        return Ok(Vec::new());
+    }
+    let b = read_stream(cfb, path)?;
+    if b.len() < 40 {
+        return Ok(Vec::new());
+    }
+    let n = u16::from_le_bytes([b[38], b[39]]) as usize;
+    (0..n).map(|k| Ok((f64_at(&b, 40 + 20 * k)?, f64_at(&b, 48 + 20 * k)?))).collect()
+}
+
+fn read_calibration(cfb: &mut Cfb, sample: &str) -> io::Result<(Option<TofCalibration>, Vec<u8>)> {
     let cal = format!("{sample}/TOFCalibrationData");
     let tdc = format!("{sample}/TDCInfo");
     if !cfb.is_stream(&cal) || !cfb.is_stream(&tdc) {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     let c = read_stream(cfb, &cal)?;
     let t = read_stream(cfb, &tdc)?;
-    Ok(Some(TofCalibration {
+    let first = TofCalibration {
         a: f64_at(&c, STREAM_HEADER)?,
         b: f64_at(&c, STREAM_HEADER + 8)?,
         tdc_bin: f64_at(&t, STREAM_HEADER)?,
-    }))
+    };
+    Ok((Some(first), c))
 }
 
 impl WiffFile {
@@ -300,6 +412,7 @@ impl WiffFile {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{}.scan not found", path.display())))?;
         let mut cfb = cfb::open(&path)?;
         let experiments = read_experiments(&mut cfb)?;
+        let swath_windows = read_swath_windows(&mut cfb)?;
         let mut samples = Vec::new();
         for (number, name) in numbered(&children(&cfb, "/SampleSubtree"), "Sample") {
             let base = format!("/SampleSubtree/{name}");
@@ -316,8 +429,16 @@ impl WiffFile {
                 .collect::<io::Result<Vec<_>>>()?;
             let dde_path = format!("{base}/DDERealTimeData");
             let dde = if cfb.is_stream(&dde_path) { read_stream(&mut cfb, &dde_path)? } else { Vec::new() };
-            let calibration = read_calibration(&mut cfb, &base)?;
-            samples.push(WiffSample { number, records, experiments: experiments.clone(), calibration, dde });
+            let (calibration, calibration_table) = read_calibration(&mut cfb, &base)?;
+            samples.push(WiffSample {
+                number,
+                records,
+                experiments: experiments.clone(),
+                calibration,
+                swath_windows: swath_windows.clone(),
+                calibration_table,
+                dde,
+            });
         }
         if samples.len() > 1 {
             // The block offsets of later samples have not been seen with a
@@ -325,7 +446,13 @@ impl WiffFile {
             log::warn!("{}: {} samples; only the first has been checked against a reference", path.display(), samples.len());
         }
         let scan = File::open(&scan_path)?;
-        Ok(Self { path, scan_path, samples, scan })
+        let scan_len = scan.metadata()?.len();
+        Ok(Self { path, scan_path, samples, scan_len, scan })
+    }
+
+    /// Whether a record's block starts inside the `.wiff.scan` file.
+    pub fn in_scan_file(&self, record: &IdxRecord) -> bool {
+        SCAN_FILE_HEADER + (record.offset as u64) < self.scan_len
     }
 
     /// Read the raw bytes of a block. A block running past the end of the
@@ -353,14 +480,14 @@ pub struct Block {
 ///
 /// - `0x00..=0x7b`: a value, stored at the current position, which then
 ///   advances by one;
-/// - `0x7c..=0x7f`: a value in the following 1 to 4 bytes (little endian),
-///   then as above;
+/// - `0x7c`, `0x7d`, `0x7e`: a value in the following 1, 2 or 4 bytes
+///   (little endian), then as above (`0x7f` has not been seen);
 /// - `0x80..=0xfb`: advance the position by the low 7 bits;
 /// - `0xfc`, `0xfd`: advance by the following `u8` or `u16`;
-/// - `0xfe`: advance by the following `u16` plus 65535 times the byte after
-///   it;
-/// - `ff ff ff ff`: end of the block (fewer `ff` bytes when the block
-///   was cut short by the end of the file).
+/// - `0xfe`: advance by the following `u32`;
+/// - `0xff`: end of the block (`ff ff ff ff`, or fewer `ff` bytes; on the
+///   ZenoTOF the stored block size runs on past it into the next block's
+///   preamble).
 pub fn decode_block(b: &[u8]) -> io::Result<Block> {
     let start = u32_at(b, 0)?;
     let mut pos = start as u64;
@@ -375,8 +502,13 @@ pub fn decode_block(b: &[u8]) -> io::Result<Block> {
                 pos += 1;
                 i += 1;
             }
-            0x7c..=0x7f => {
-                let n = (t - 0x7b) as usize;
+            0x7f => return Err(invalid(format!("value token 0x7f at {i} has not been seen; its width is unknown"))),
+            0x7c..=0x7e => {
+                let n = match t {
+                    0x7c => 1,
+                    0x7d => 2,
+                    _ => 4,
+                };
                 let raw = b.get(i + 1..i + 1 + n).ok_or_else(short)?;
                 let v = raw.iter().rev().fold(0u32, |acc, x| (acc << 8) | *x as u32);
                 points.push((pos, v));
@@ -396,19 +528,13 @@ pub fn decode_block(b: &[u8]) -> io::Result<Block> {
                 i += 3;
             }
             0xfe => {
-                let lo = u16_at(b, i + 1).map_err(|_| short())? as u64;
-                let hi = *b.get(i + 3).ok_or_else(short)? as u64;
-                pos += lo + hi * 0xffff;
-                i += 4;
+                pos += u32_at(b, i + 1).map_err(|_| short())? as u64;
+                i += 5;
             }
-            0xff => {
-                // the end marker; a block cut short by the end of the file
-                // can keep fewer than four of its bytes
-                if b.get(i..i + 4) == Some(&[0xff; 4]) || b[i..].iter().all(|x| *x == 0xff) {
-                    break;
-                }
-                return Err(invalid(format!("unknown token 0xff at {i}")));
-            }
+            // the end marker (`ff ff ff ff`, fewer `ff` bytes when the block
+            // was cut short by the end of the file); on the ZenoTOF the
+            // block size runs on into the next block's preamble
+            0xff => break,
         }
     }
     Ok(Block { start, points })
@@ -450,22 +576,33 @@ mod tests {
     fn decode_tokens() {
         // start 10; value 0 at 10, value 2 at 11; skip 5 -> 17; 7c: value
         // 133 at 17; skip by u16 0x0102 = 258 -> 276; values 3, 4; fe: skip
-        // 0x0001 + 1 * 65535 -> 65814; value 1; end
+        // 0x00010001 = 65537 -> 65815; value 1; end
         let mut b = 10u32.to_le_bytes().to_vec();
-        b.extend([0x00, 0x02, 0x85, 0x7c, 0x85, 0xfd, 0x02, 0x01, 0x03, 0x04, 0xfe, 0x01, 0x00, 0x01, 0x01]);
+        b.extend([0x00, 0x02, 0x85, 0x7c, 0x85, 0xfd, 0x02, 0x01, 0x03, 0x04, 0xfe, 0x01, 0x00, 0x01, 0x00, 0x01]);
         b.extend([0xff; 4]);
         b.extend([0x05, 0x06]);
         let blk = decode_block(&b).unwrap();
         assert_eq!(blk.start, 10);
-        assert_eq!(blk.points, vec![(10, 0), (11, 2), (17, 133), (276, 3), (277, 4), (65814, 1)]);
+        assert_eq!(blk.points, vec![(10, 0), (11, 2), (17, 133), (276, 3), (277, 4), (65815, 1)]);
+    }
+
+    #[test]
+    fn long_skip() {
+        // fe 0b 11 02 00: 0x0002110b = 135435, checked against the vendor
+        // library on QSTAR, TripleTOF 6600 and ZenoTOF 7600 files
+        let mut b = 0u32.to_le_bytes().to_vec();
+        b.extend([0x01, 0xfe, 0x0b, 0x11, 0x02, 0x00, 0x01]);
+        let blk = decode_block(&b).unwrap();
+        assert_eq!(blk.points, vec![(0, 1), (135436, 1)]);
     }
 
     #[test]
     fn multi_byte_values() {
         let mut b = 0u32.to_le_bytes().to_vec();
-        b.extend([0x7d, 0x34, 0x12, 0x7f, 0x78, 0x56, 0x34, 0x12]);
+        // 7e a6 00 01 00: 65702, from a TripleTOF 6600 file
+        b.extend([0x7d, 0x34, 0x12, 0x7e, 0xa6, 0x00, 0x01, 0x00, 0x05]);
         let blk = decode_block(&b).unwrap();
-        assert_eq!(blk.points, vec![(0, 0x1234), (1, 0x12345678)]);
+        assert_eq!(blk.points, vec![(0, 0x1234), (1, 65702), (2, 5)]);
     }
 
     #[test]
@@ -491,5 +628,23 @@ mod tests {
         let cal = TofCalibration { a: 0.0003605687166482515, b: -3.237450538421399, tdc_bin: 0.1315789520740509 };
         let mz = cal.mz(434650, 4, 434651);
         assert!((mz - 425.29028610567383).abs() / mz < 1e-8, "{mz}");
+    }
+
+    #[test]
+    fn mass_range_parameters() {
+        // a stream header, filler, then "DP" 100..100 and "CE" 8..8 as in a
+        // TripleTOF 5600 MassRangeEx stream
+        let mut b = vec![0u8; STREAM_HEADER + 6];
+        for (name, v) in [("DP", 100f32), ("CE", 8f32)] {
+            b.extend((2 * name.len() as u16).to_le_bytes());
+            for c in name.bytes() {
+                b.extend([c, 0]);
+            }
+            b.extend(v.to_le_bytes());
+            b.extend(v.to_le_bytes());
+            b.extend([0, 0]);
+        }
+        let p = scan_parameters(&b);
+        assert_eq!(p.iter().map(|p| (p.name.as_str(), p.start)).collect::<Vec<_>>(), vec![("DP", 100.0), ("CE", 8.0)]);
     }
 }

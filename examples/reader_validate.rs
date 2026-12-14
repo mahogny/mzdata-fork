@@ -406,7 +406,13 @@ fn main() -> std::io::Result<()> {
                 && ri.iter().zip(si.iter()).all(|(a, b)| rel(*b as f64, *a as f64) <= o.int_rel);
             if !t.chrom.add(ok) && shown < o.show {
                 shown += 1;
-                println!("chromatogram {}: {} points vs {}, values differ", rc.id(), st.len(), rt.len());
+                let first = (0..rt.len().min(st.len()))
+                    .find(|i| (rt[*i] - st[*i]).abs() > o.rt_tol || rel(si[*i] as f64, ri[*i] as f64) > o.int_rel);
+                let detail = match first {
+                    Some(i) => format!("first difference at {i}: ({}, {}) vs ({}, {})", st[i], si[i], rt[i], ri[i]),
+                    None => "lengths differ".to_string(),
+                };
+                println!("chromatogram {}: {} points vs {}; {detail}", rc.id(), st.len(), rt.len());
             }
         }
     }
