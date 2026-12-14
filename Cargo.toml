@@ -78,6 +78,14 @@ name = "tsf_compare"
 required-features = ["bruker_tsf"]
 
 [[example]]
+name = "reader_validate"
+required-features = ["mzml"]
+
+[[example]]
+name = "sciex_dump"
+required-features = ["sciex"]
+
+[[example]]
 name = "async_mzcat"
 required-features = ["async"]
 
@@ -174,6 +182,8 @@ agilent = ["dep:quick-xml", "checksum"]
 waters = ["checksum"]
 # Pure Rust Shimadzu LabSolutions .lcd reader.
 shimadzu = ["checksum", "dep:cfb"]
+# Pure Rust SCIEX .wiff reader (legacy .wiff with .wiff.scan, TOF data).
+sciex = ["checksum", "dep:cfb"]
 # Pure Rust Agilent ChemStation MSD (.MS) reader.
 chemstation = ["checksum"]
 # Pure Rust Bruker BAF reader.

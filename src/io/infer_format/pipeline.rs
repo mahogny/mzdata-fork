@@ -46,6 +46,8 @@ use crate::io::agilent::AgilentReaderType;
 use crate::io::waters::WatersReaderType;
 #[cfg(feature = "shimadzu")]
 use crate::io::shimadzu::ShimadzuReaderType;
+#[cfg(feature = "sciex")]
+use crate::io::sciex::SciexReaderType;
 #[cfg(feature = "chemstation")]
 use crate::io::chemstation::ChemStationReaderType;
 #[cfg(feature = "bruker_baf")]
@@ -359,6 +361,13 @@ pub trait MassSpectrometryReadWriteProcess<
                     #[cfg(feature = "shimadzu")]
                     MassSpectrometryFormat::ShimadzuLCD => {
                         let reader: ShimadzuReaderType<C, D> = ShimadzuReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
+                    #[cfg(feature = "sciex")]
+                    MassSpectrometryFormat::SciexWiff => {
+                        let reader: SciexReaderType<C, D> = SciexReaderType::new(&read_path)?;
                         let reader = self.transform_reader(reader, format)?;
                         self.open_writer(reader, format, write_path)?;
                         Ok(())

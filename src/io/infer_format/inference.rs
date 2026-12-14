@@ -43,6 +43,8 @@ use crate::io::waters::is_waters_raw;
 
 #[cfg(feature = "shimadzu")]
 use crate::io::shimadzu::is_shimadzu_lcd;
+#[cfg(feature = "sciex")]
+use crate::io::sciex::is_sciex_wiff;
 
 #[cfg(feature = "chemstation")]
 use crate::io::chemstation::is_chemstation;
@@ -64,6 +66,7 @@ pub enum MassSpectrometryFormat {
     AgilentD,
     WatersRaw,
     ShimadzuLCD,
+    SciexWiff,
     ChemStation,
     BrukerBAF,
     IMzML,
@@ -110,6 +113,9 @@ impl MassSpectrometryFormat {
             }
             MassSpectrometryFormat::ShimadzuLCD => {
                 ControlledVocabulary::MS.const_param_ident("Shimadzu Biotech LCD format", 1003009)
+            }
+            MassSpectrometryFormat::SciexWiff => {
+                ControlledVocabulary::MS.const_param_ident("ABI WIFF format", 1000562)
             }
             MassSpectrometryFormat::ChemStation => {
                 ControlledVocabulary::MS.const_param_ident("mass spectrometer file format", 1000560)
@@ -200,6 +206,8 @@ pub fn infer_from_path<P: Into<path::PathBuf>>(path: P) -> (MassSpectrometryForm
                 "imzml" => MassSpectrometryFormat::IMzML,
                 #[cfg(feature = "shimadzu")]
                 "lcd" if is_shimadzu_lcd(&path) => MassSpectrometryFormat::ShimadzuLCD,
+                #[cfg(feature = "sciex")]
+                "wiff" if is_sciex_wiff(&path) => MassSpectrometryFormat::SciexWiff,
                 #[cfg(feature = "chemstation")]
                 "ms" if is_chemstation(&path) => MassSpectrometryFormat::ChemStation,
                 #[cfg(feature = "bruker_baf")]
