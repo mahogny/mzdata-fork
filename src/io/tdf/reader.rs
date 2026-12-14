@@ -157,6 +157,9 @@ pub struct TDFFrameReaderType<
     export_models_as_params: bool,
     file_metadata: FileMetadataConfig,
     pub detail_level: DetailLevel,
+    /// Whether the file description carries SHA-1 checksums of the source
+    /// files (reads the whole `analysis.tdf_bin`).
+    checksum: bool,
 
     // SpectrumList attributes
     pub run: MassSpectrometryRun,
@@ -248,6 +251,21 @@ impl<C: FeatureLike<MZ, IonMobility>, D: FeatureLike<Mass, IonMobility> + KnownC
         path: P,
         detail_level: DetailLevel,
     ) -> Result<Self, timsrust::TimsRustError> {
+        Self::open_with_options(path, detail_level, true)
+    }
+
+    /// Open without computing the SHA-1 checksums of the source files for
+    /// the file description: hashing reads the whole `analysis.tdf_bin`,
+    /// which dominates the time to open a large file.
+    pub fn new_without_checksum<P: AsRef<Path>>(path: P) -> Result<Self, timsrust::TimsRustError> {
+        Self::open_with_options(path, DetailLevel::Full, false)
+    }
+
+    fn open_with_options<P: AsRef<Path>>(
+        path: P,
+        detail_level: DetailLevel,
+        checksum: bool,
+    ) -> Result<Self, timsrust::TimsRustError> {
         let path = path.as_ref();
         let tdf_path = path.join("analysis.tdf");
         if !tdf_path.exists() {
@@ -283,6 +301,7 @@ impl<C: FeatureLike<MZ, IonMobility>, D: FeatureLike<Mass, IonMobility> + KnownC
             export_models_as_params: false,
             run: MassSpectrometryRun::default(),
             detail_level,
+            checksum,
             window_group_index: Default::default(),
 
             _c: PhantomData,
@@ -769,11 +788,13 @@ impl<C: FeatureLike<MZ, IonMobility>, D: FeatureLike<Mass, IonMobility> + KnownC
         sf.file_format = Some(MassSpectrometerFileFormatTerm::BrukerTDF.into());
         sf.id_format = Some(NativeSpectrumIdentifierFormatTerm::BrukerTDFNativeIDFormat.into());
         #[cfg(not(debug_assertions))]
-        sf.add_param(ControlledVocabulary::MS.param_val(
-            1000569u32,
-            "SHA-1",
-            checksum_file(&self.metadata.path)?,
-        ));
+        if self.checksum {
+            sf.add_param(ControlledVocabulary::MS.param_val(
+                1000569u32,
+                "SHA-1",
+                checksum_file(&self.metadata.path)?,
+            ));
+        }
         sf.id = self
             .metadata
             .path
@@ -788,11 +809,13 @@ impl<C: FeatureLike<MZ, IonMobility>, D: FeatureLike<Mass, IonMobility> + KnownC
             sf.file_format = Some(MassSpectrometerFileFormatTerm::BrukerTDF.into());
             sf.id_format = Some(NativeSpectrumIdentifierFormatTerm::BrukerTDFNativeIDFormat.into());
             #[cfg(not(debug_assertions))]
-            sf.add_param(ControlledVocabulary::MS.param_val(
-                1000569u32,
-                "SHA-1",
-                checksum_file(&tdf_bin)?,
-            ));
+            if self.checksum {
+                sf.add_param(ControlledVocabulary::MS.param_val(
+                    1000569u32,
+                    "SHA-1",
+                    checksum_file(&tdf_bin)?,
+                ));
+            }
             sf.id = tdf_bin
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
@@ -1159,6 +1182,7 @@ impl<
             offset_index: view.offset_index,
             file_metadata: view.file_metadata,
             detail_level: view.detail_level,
+            checksum: view.checksum,
             run: view.run,
             _c: PhantomData,
             _d: PhantomData,
@@ -1344,6 +1368,18 @@ impl<
             frame_reader: s,
             peak_merging_tolerance,
             do_consolidate_peaks,
+            _cp: PhantomData,
+            _dp: PhantomData,
+        })
+    }
+
+    /// Open without computing the SHA-1 checksums of the source files (see
+    /// [`TDFFrameReaderType::new_without_checksum`]).
+    pub fn new_without_checksum<P: AsRef<Path>>(path: P) -> Result<Self, TimsRustError> {
+        TDFFrameReaderType::<C, D>::new_without_checksum(path).map(|s| Self {
+            frame_reader: s,
+            peak_merging_tolerance: PEAK_MERGE_TOLERANCE,
+            do_consolidate_peaks: false,
             _cp: PhantomData,
             _dp: PhantomData,
         })
