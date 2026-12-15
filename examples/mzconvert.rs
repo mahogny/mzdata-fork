@@ -61,6 +61,11 @@ pub struct MZConvert {
 
     #[arg(long, value_parser=compression_parser, default_value="zlib compression")]
     pub ion_mobility_compression: BinaryCompressionType,
+
+    /// Write sorted mzPeak signals as chunks.
+    #[cfg(feature = "mzpeak")]
+    #[arg(long)]
+    pub mzpeak_chunked: bool,
 }
 
 impl MZConvert {
@@ -72,10 +77,54 @@ impl MZConvert {
             mz_compression: BinaryCompressionType::Zlib,
             intensity_compression: BinaryCompressionType::Zlib,
             ion_mobility_compression: BinaryCompressionType::Zlib,
+            #[cfg(feature = "mzpeak")]
+            mzpeak_chunked: false,
         }
     }
 
     pub fn main(&self) -> io::Result<()> {
+        if self.inpath != "-" && self.outpath != "-" {
+            let (output, output_compressed) = mzdata::io::infer_from_path(&self.outpath);
+            let (input, input_compressed) = mzdata::io::infer_from_path(&self.inpath);
+            if !input_compressed && !output_compressed {
+                #[cfg(feature = "mzpeak")]
+                if output == MassSpectrometryFormat::MzPeak {
+                    use mzdata::io::mzpeak::{MzPeakLayout, MzPeakWriter};
+                    let layout = if self.mzpeak_chunked {
+                        MzPeakLayout::Chunk
+                    } else {
+                        MzPeakLayout::Point
+                    };
+                    return self.write_run(
+                        |_| MzPeakWriter::with_layout(&self.outpath, layout),
+                        output,
+                        MzPeakWriter::write_chromatogram,
+                    );
+                }
+                if output == MassSpectrometryFormat::MzML
+                    && matches!(
+                        input,
+                        MassSpectrometryFormat::SciexWiff
+                            | MassSpectrometryFormat::SciexWiff2
+                            | MassSpectrometryFormat::MzPeak
+                    )
+                {
+                    return self.write_run(
+                        |count| {
+                            let mut writer =
+                                MzMLWriter::new(io::BufWriter::new(File::create(&self.outpath)?));
+                            if count > 0 {
+                                writer.chromatogram_count = count as u64;
+                                writer.wrote_summaries = true;
+                            }
+                            Ok(writer)
+                        },
+                        output,
+                        |writer, trace| writer.write_chromatogram(trace).map_err(io::Error::other),
+                    );
+                }
+            }
+        }
         let source = if self.inpath == "-" {
             Source::Stdin
         } else {
@@ -89,6 +138,44 @@ impl MZConvert {
         };
 
         self.open_reader(source, sink)
+    }
+
+    fn write_run<W: SpectrumWriter + MSDataFileMetadata + Send + 'static>(
+        &self,
+        create_writer: impl FnOnce(usize) -> io::Result<W>,
+        output: MassSpectrometryFormat,
+        write_chromatogram: impl Fn(&mut W, &mzdata::spectrum::Chromatogram) -> io::Result<()>,
+    ) -> io::Result<()> {
+        use mzdata::io::ChromatogramSource;
+        use mzdata::MZReader;
+
+        let reader = MZReader::open_path(&self.inpath)?;
+        let mut writer = create_writer(reader.count_chromatograms())?;
+        writer.copy_metadata_from(&reader);
+        let format = reader.as_format();
+        let (mut reader, mut writer) = self.transform_writer(reader, format, writer, output)?;
+        let indexed = reader.get_index().len();
+        let mut written = 0;
+        for spectrum in reader.by_ref() {
+            writer.write(&spectrum)?;
+            written += 1;
+        }
+        if indexed != 0 && written != indexed {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("read {written} of {indexed} indexed spectra"),
+            ));
+        }
+        for index in 0..reader.count_chromatograms() {
+            let chrom = reader.get_chromatogram_by_index(index).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("could not read chromatogram {index}"),
+                )
+            })?;
+            write_chromatogram(&mut writer, &chrom)?;
+        }
+        writer.close()
     }
 
     fn task<R: SpectrumSource + Send + 'static, W: SpectrumWriter + Send + 'static>(

@@ -1120,8 +1120,8 @@ impl ChromatogramType {
             1000235 => Self::TotalIonCurrentChromatogram,
             1000628 => Self::BasePeakChromatogram,
             1000627 => Self::SelectedIonCurrentChromatogram,
-            1001472 => Self::SelectedIonMonitoringChromatogram,
-            1001473 => Self::SelectedReactionMonitoringChromatogram,
+            1000472 | 1001472 => Self::SelectedIonMonitoringChromatogram,
+            1000473 | 1001473 => Self::SelectedReactionMonitoringChromatogram,
             1000812 => Self::AbsorptionChromatogram,
             1000813 => Self::EmissionChromatogram,
             1003020 => Self::FlowRateChromatogram,
@@ -1181,10 +1181,10 @@ impl ChromatogramType {
             Self::BasePeakChromatogram => CURIE::new(ControlledVocabulary::MS, 1000628),
             Self::SelectedIonCurrentChromatogram => CURIE::new(ControlledVocabulary::MS, 1000627),
             Self::SelectedIonMonitoringChromatogram => {
-                CURIE::new(ControlledVocabulary::MS, 1000472)
+                CURIE::new(ControlledVocabulary::MS, 1001472)
             }
             Self::SelectedReactionMonitoringChromatogram => {
-                CURIE::new(ControlledVocabulary::MS, 1000473)
+                CURIE::new(ControlledVocabulary::MS, 1001473)
             }
             Self::AbsorptionChromatogram => CURIE::new(ControlledVocabulary::MS, 1000812),
             Self::ElectromagneticRadiationChromatogram => {
@@ -1197,6 +1197,26 @@ impl ChromatogramType {
             Self::Unknown => CURIE::new(ControlledVocabulary::MS, 1000626),
         }
     }
+
+    /// Return the PSI-MS term for a known chromatogram type.
+    pub fn to_param(self) -> Option<crate::params::ParamCow<'static>> {
+        let name = match self {
+            Self::Unknown => return None,
+            Self::TotalIonCurrentChromatogram => "total ion current chromatogram",
+            Self::BasePeakChromatogram => "basepeak chromatogram",
+            Self::SelectedIonCurrentChromatogram => "selected ion current chromatogram",
+            Self::SelectedIonMonitoringChromatogram => "selected ion monitoring chromatogram",
+            Self::SelectedReactionMonitoringChromatogram => "selected reaction monitoring chromatogram",
+            Self::AbsorptionChromatogram => "absorption chromatogram",
+            Self::EmissionChromatogram => "emission chromatogram",
+            Self::FlowRateChromatogram => "flow rate chromatogram",
+            Self::PressureChromatogram => "pressure chromatogram",
+            Self::TemperatureChromatogram => "temperature chromatogram",
+            Self::ElectromagneticRadiationChromatogram => "electromagnetic radiation chromatogram",
+        };
+        Some(ControlledVocabulary::MS.const_param_ident(name, self.to_curie().accession_int()))
+    }
+
 }
 
 /// A product ion isolated in lock-step from the precursor, as in selected reaction monitoring (SRM)

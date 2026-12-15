@@ -365,8 +365,16 @@ pub trait MassSpectrometryReadWriteProcess<
                         self.open_writer(reader, format, write_path)?;
                         Ok(())
                     },
+                    #[cfg(feature = "mzpeak")]
+                    MassSpectrometryFormat::MzPeak => {
+                        let reader: crate::io::mzpeak::MzPeakReaderType<C, D> =
+                            crate::io::mzpeak::MzPeakReaderType::new(&read_path)?;
+                        let reader = self.transform_reader(reader, format)?;
+                        self.open_writer(reader, format, write_path)?;
+                        Ok(())
+                    },
                     #[cfg(feature = "sciex")]
-                    MassSpectrometryFormat::SciexWiff => {
+                    MassSpectrometryFormat::SciexWiff | MassSpectrometryFormat::SciexWiff2 => {
                         let reader: SciexReaderType<C, D> = SciexReaderType::new(&read_path)?;
                         let reader = self.transform_reader(reader, format)?;
                         self.open_writer(reader, format, write_path)?;
@@ -522,6 +530,15 @@ pub trait MassSpectrometryReadWriteProcess<
                 #[allow(unused)]
                 let (writer_format, is_gzip) = infer_from_path(&write_path);
                 match writer_format {
+                    #[cfg(feature = "mzpeak")]
+                    MassSpectrometryFormat::MzPeak => {
+                        let mut writer = crate::io::mzpeak::MzPeakWriter::new(&write_path)?;
+                        writer.copy_metadata_from(&reader);
+                        let (reader, writer) =
+                            self.transform_writer(reader, reader_format, writer, writer_format)?;
+                        self.task(reader, writer)?;
+                        Ok(())
+                    }
                     #[cfg(feature = "mgf")]
                     MassSpectrometryFormat::MGF => {
                         let handle = io::BufWriter::new(fs::File::create(&write_path)?);

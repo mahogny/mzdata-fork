@@ -2395,7 +2395,12 @@ impl<
     /// Builds an offset index to each `<spectrum>` XML element
     /// by doing a fast pre-scan of the XML file.
     pub fn build_index(&mut self) -> u64 {
-        super::build_spectrum_index(&mut self.handle, &mut self.spectrum_index, &mut self.buffer)
+        super::reading_shared::build_mzml_indices(
+            &mut self.handle,
+            &mut self.spectrum_index,
+            &mut self.chromatogram_index,
+            &mut self.buffer,
+        )
     }
 }
 

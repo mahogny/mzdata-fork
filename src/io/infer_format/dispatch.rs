@@ -45,6 +45,8 @@ use crate::io::waters::WatersReaderType;
 use crate::io::shimadzu::ShimadzuReaderType;
 #[cfg(feature = "sciex")]
 use crate::io::sciex::SciexReaderType;
+#[cfg(feature = "mzpeak")]
+use crate::io::mzpeak::MzPeakReaderType;
 #[cfg(feature = "chemstation")]
 use crate::io::chemstation::ChemStationReaderType;
 #[cfg(feature = "bruker_baf")]
@@ -93,6 +95,8 @@ pub enum MZReaderType<
     ShimadzuLCD(ShimadzuReaderType<C, D>),
     #[cfg(feature = "sciex")]
     SciexWiff(SciexReaderType<C, D>),
+    #[cfg(feature = "mzpeak")]
+    MzPeak(MzPeakReaderType<C, D>),
     #[cfg(feature = "chemstation")]
     ChemStation(ChemStationReaderType<C, D>),
     #[cfg(feature = "bruker_baf")]
@@ -129,6 +133,8 @@ impl<
             Self::ShimadzuLCD(arg0) => f.debug_tuple("ShimadzuLCD").field(&arg0.source_file_name()).finish(),
             #[cfg(feature = "sciex")]
             Self::SciexWiff(arg0) => f.debug_tuple("SciexWiff").field(&arg0.source_file_name()).finish(),
+            #[cfg(feature = "mzpeak")]
+            Self::MzPeak(arg0) => f.debug_tuple("MzPeak").field(&arg0.source_file_name()).finish(),
             #[cfg(feature = "chemstation")]
             Self::ChemStation(arg0) => f.debug_tuple("ChemStation").field(&arg0.source_file_name()).finish(),
             #[cfg(feature = "bruker_baf")]
@@ -268,6 +274,8 @@ macro_rules! msfmt_dispatch {
             MZReaderType::ShimadzuLCD($r) => $e,
             #[cfg(feature = "sciex")]
             MZReaderType::SciexWiff($r) => $e,
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak($r) => $e,
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation($r) => $e,
             #[cfg(feature = "bruker_baf")]
@@ -314,7 +322,9 @@ impl<R: io::Read + io::Seek,
             #[cfg(feature = "shimadzu")]
             MZReaderType::ShimadzuLCD(_) => MassSpectrometryFormat::ShimadzuLCD,
             #[cfg(feature = "sciex")]
-            MZReaderType::SciexWiff(_) => MassSpectrometryFormat::SciexWiff,
+            MZReaderType::SciexWiff(reader) => reader.format(),
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak(_) => MassSpectrometryFormat::MzPeak,
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation(_) => MassSpectrometryFormat::ChemStation,
             #[cfg(feature = "bruker_baf")]
@@ -462,6 +472,8 @@ impl<R: io::Read + io::Seek,
             MZReaderType::ShimadzuLCD(r) => r.get_chromatogram_by_id(id),
             #[cfg(feature = "sciex")]
             MZReaderType::SciexWiff(r) => r.get_chromatogram_by_id(id),
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak(r) => r.get_chromatogram_by_id(id),
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation(r) => r.get_chromatogram_by_id(id),
             #[cfg(feature = "bruker_baf")]
@@ -492,6 +504,8 @@ impl<R: io::Read + io::Seek,
             MZReaderType::ShimadzuLCD(r) => r.get_chromatogram_by_index(index),
             #[cfg(feature = "sciex")]
             MZReaderType::SciexWiff(r) => r.get_chromatogram_by_index(index),
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak(r) => r.get_chromatogram_by_index(index),
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation(r) => r.get_chromatogram_by_index(index),
             #[cfg(feature = "bruker_baf")]
@@ -522,6 +536,8 @@ impl<R: io::Read + io::Seek,
             MZReaderType::ShimadzuLCD(r) => r.count_chromatograms(),
             #[cfg(feature = "sciex")]
             MZReaderType::SciexWiff(r) => r.count_chromatograms(),
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak(r) => r.count_chromatograms(),
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation(r) => r.count_chromatograms(),
             #[cfg(feature = "bruker_baf")]
@@ -656,6 +672,8 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::ShimadzuLCD(reader) => reader.construct_index_from_stream(),
             #[cfg(feature = "sciex")]
             MZReaderType::SciexWiff(reader) => reader.construct_index_from_stream(),
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak(reader) => reader.construct_index_from_stream(),
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation(reader) => reader.construct_index_from_stream(),
             #[cfg(feature = "bruker_baf")]
@@ -722,9 +740,14 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
                 Ok(Self::ShimadzuLCD(reader))
             }
             #[cfg(feature = "sciex")]
-            MassSpectrometryFormat::SciexWiff => {
+            MassSpectrometryFormat::SciexWiff | MassSpectrometryFormat::SciexWiff2 => {
                 let reader = SciexReaderType::open_path(path)?;
                 Ok(Self::SciexWiff(reader))
+            }
+            #[cfg(feature = "mzpeak")]
+            MassSpectrometryFormat::MzPeak => {
+                let reader = MzPeakReaderType::new(path.into())?;
+                Ok(Self::MzPeak(reader))
             }
             #[cfg(feature = "chemstation")]
             MassSpectrometryFormat::ChemStation => {
@@ -844,6 +867,8 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::ShimadzuLCD(reader) => reader.get_spectrum_by_time(time),
             #[cfg(feature = "sciex")]
             MZReaderType::SciexWiff(reader) => reader.get_spectrum_by_time(time),
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak(reader) => reader.get_spectrum_by_time(time),
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation(reader) => reader.get_spectrum_by_time(time),
             #[cfg(feature = "bruker_baf")]
@@ -983,6 +1008,10 @@ macro_rules! msfmt_dispatch_cap {
             MZReaderType::SciexWiff($r) => {
                 $e?;
             },
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak($r) => {
+                $e?;
+            },
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation($r) => {
                 $e?;
@@ -1055,6 +1084,13 @@ impl<C: CentroidLike + From<CentroidPeak> + BuildFromArrayMap,
             MZReaderType::ShimadzuLCD(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
             #[cfg(feature = "sciex")]
             MZReaderType::SciexWiff(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
+            #[cfg(feature = "mzpeak")]
+            MZReaderType::MzPeak(reader) => {
+                if !reader.has_point_mobility() {
+                    return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound);
+                }
+                IMMZReaderType::MzPeak(Generic3DIonMobilityFrameSource::new(reader))
+            },
             #[cfg(feature = "chemstation")]
             MZReaderType::ChemStation(_) => return Err(crate::io::IntoIonMobilityFrameSourceError::NoIonMobilityFramesFound),
             #[cfg(feature = "bruker_baf")]
@@ -1484,6 +1520,8 @@ pub enum IMMZReaderType<
     > {
     #[cfg(feature = "mzml")]
     MzML(Generic3DIonMobilityFrameSource<CP, DP, MzMLReaderType<R, CP, DP>, C, D>),
+    #[cfg(feature = "mzpeak")]
+    MzPeak(Generic3DIonMobilityFrameSource<CP, DP, MzPeakReaderType<CP, DP>, C, D>),
     #[cfg(feature = "mzmlb")]
     MzMLb(Box<Generic3DIonMobilityFrameSource<CP, DP, MzMLbReaderType<CP, DP>, C, D>>),
     #[cfg(feature = "bruker_tdf")]
@@ -1499,6 +1537,8 @@ macro_rules! immsfmt_dispatch {
         match $d {
             #[cfg(feature = "mzml")]
             IMMZReaderType::MzML($r) => $e,
+            #[cfg(feature = "mzpeak")]
+            IMMZReaderType::MzPeak($r) => $e,
             #[cfg(feature = "mzmlb")]
             IMMZReaderType::MzMLb($r) => $e,
             #[cfg(feature = "bruker_tdf")]

@@ -1331,7 +1331,7 @@ pub fn build_spectrum_index<R: SeekRead>(
     spectrum_index: &mut OffsetIndex,
     buffer: &mut Bytes,
 ) -> u64 {
-    build_spectrum_index_impl(handle, spectrum_index, buffer, false)
+    build_spectrum_index_impl(handle, spectrum_index, None, buffer, false)
         .expect("Failed to build spectrum index")
 }
 
@@ -1341,12 +1341,23 @@ pub(crate) fn try_build_spectrum_index<R: SeekRead>(
     spectrum_index: &mut OffsetIndex,
     buffer: &mut Bytes,
 ) -> io::Result<u64> {
-    build_spectrum_index_impl(handle, spectrum_index, buffer, true)
+    build_spectrum_index_impl(handle, spectrum_index, None, buffer, true)
+}
+
+pub(super) fn build_mzml_indices<R: SeekRead>(
+    handle: &mut io::BufReader<R>,
+    spectrum_index: &mut OffsetIndex,
+    chromatogram_index: &mut OffsetIndex,
+    buffer: &mut Bytes,
+) -> u64 {
+    build_spectrum_index_impl(handle, spectrum_index, Some(chromatogram_index), buffer, false)
+        .expect("Failed to build mzML indices")
 }
 
 fn build_spectrum_index_impl<R: SeekRead>(
     handle: &mut io::BufReader<R>,
     spectrum_index: &mut OffsetIndex,
+    mut chromatogram_index: Option<&mut OffsetIndex>,
     buffer: &mut Bytes,
     stop_on_xml_error: bool,
 ) -> io::Result<u64> {
@@ -1362,8 +1373,13 @@ fn build_spectrum_index_impl<R: SeekRead>(
         match reader.read_event_into(buffer) {
             Ok(Event::Start(ref e)) => {
                 let element_name = e.name();
-                if element_name.as_ref() == b"spectrum" {
-                    // Hit a spectrum, extract ID and save current offset
+                let index = match element_name.as_ref() {
+                    b"spectrum" => Some(&mut *spectrum_index),
+                    b"chromatogram" => chromatogram_index.as_deref_mut(),
+                    _ => None,
+                };
+                if let Some(index) = index {
+                    // Extract this spectrum or chromatogram ID and its byte offset.
                     for attr_parsed in e.attributes() {
                         match attr_parsed {
                             Ok(attr) => {
@@ -1373,7 +1389,7 @@ fn build_spectrum_index_impl<R: SeekRead>(
                                         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
                                         .to_string();
                                     // This count is off by 2 because somehow the < and > bytes are removed?
-                                    spectrum_index.insert(
+                                    index.insert(
                                         scan_id,
                                         reader.buffer_position() - e.len() as u64 - 2,
                                     );
@@ -1387,7 +1403,9 @@ fn build_spectrum_index_impl<R: SeekRead>(
             }
             Ok(Event::End(ref e)) => {
                 let element_name = e.name();
-                if element_name.as_ref() == b"spectrumList" {
+                if (chromatogram_index.is_none() && element_name.as_ref() == b"spectrumList")
+                    || (chromatogram_index.is_some() && element_name.as_ref() == b"chromatogramList")
+                {
                     break;
                 }
             }
@@ -1409,6 +1427,9 @@ fn build_spectrum_index_impl<R: SeekRead>(
     trace!("Ended indexing scan at offset {offset}. Restoring starting position {start}");
     handle.seek(SeekFrom::Start(start))?;
     spectrum_index.init = true;
+    if let Some(index) = chromatogram_index {
+        index.init = true;
+    }
     if spectrum_index.is_empty() {
         warn!("A spectrum index was built but no entries were found")
     }

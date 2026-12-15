@@ -1251,13 +1251,8 @@ where
         };
 
         if let Some(start_time) = self.run.start_time.as_ref() {
-            match jiff::fmt::rfc2822::DateTimePrinter::new().timestamp_to_rfc9110_string(start_time)
-            {
-                Ok(stamp) => attrib!("startTimeStamp", stamp, run),
-                Err(e) => {
-                    log::error!("Failed to format mzML run startTimeSamp: {e}");
-                }
-            }
+            let stamp = start_time.to_string();
+            attrib!("startTimeStamp", stamp, run);
         }
 
         self.handle.write_event(Event::Start(run))?;
@@ -1350,8 +1345,8 @@ where
 {
     pub fn start_spectrum_list(&mut self) -> WriterResult {
         match self.state {
-            MzMLWriterState::SpectrumList => {}
-            state if state < MzMLWriterState::SpectrumList => {
+            MzMLWriterState::SpectrumList => return Ok(()),
+            state if state < MzMLWriterState::Run => {
                 self.start_run()?;
             }
             state if state > MzMLWriterState::SpectrumList => {
@@ -1391,13 +1386,11 @@ where
 
     pub fn start_chromatogram_list(&mut self) -> WriterResult {
         match self.state {
-            MzMLWriterState::ChromatogramList => {}
+            MzMLWriterState::ChromatogramList => return Ok(()),
             MzMLWriterState::SpectrumList => {
                 self.close_spectrum_list()?;
             }
             state if state < MzMLWriterState::SpectrumList => {
-                self.start_run()?;
-                self.start_spectrum_list()?;
                 self.close_spectrum_list()?;
             }
             state if state > MzMLWriterState::ChromatogramList => {
@@ -1702,20 +1695,25 @@ where
         start_event!(self, precursor_list_tag);
 
         for precursor in precursors {
-            let mut precursor_tag = bstart!("precursor");
-            if let Some(prec_id) = precursor.precursor_id() {
-                attrib!("spectrumRef", prec_id, precursor_tag);
-            }
-            self.handle
-                .write_event(Event::Start(precursor_tag.borrow()))?;
-
-            let iw = precursor.isolation_window();
-            self.write_isolation_window(iw)?;
-            self.write_selected_ions(precursor)?;
-            self.write_activation(precursor)?;
-            end_event!(self, precursor_tag);
+            self.write_precursor_element(precursor)?;
         }
         end_event!(self, precursor_list_tag);
+        Ok(())
+    }
+
+    fn write_precursor_element(&mut self, precursor: &impl PrecursorSelection) -> WriterResult {
+        let mut precursor_tag = bstart!("precursor");
+        if let Some(prec_id) = precursor.precursor_id() {
+            attrib!("spectrumRef", prec_id, precursor_tag);
+        }
+        self.handle
+            .write_event(Event::Start(precursor_tag.borrow()))?;
+
+        let iw = precursor.isolation_window();
+        self.write_isolation_window(iw)?;
+        self.write_selected_ions(precursor)?;
+        self.write_activation(precursor)?;
+        end_event!(self, precursor_tag);
         Ok(())
     }
 
@@ -1728,7 +1726,8 @@ where
         spectrum: &S,
     ) -> WriterResult {
         let ms_level = spectrum.ms_level();
-        if let Some(spt) = spectrum.spectrum_type() {
+        let kind = spectrum.spectrum_type();
+        if let Some(spt) = kind {
             self.handle.write_param(&spt.to_param())?
         } else {
             match ms_level {
@@ -1737,12 +1736,16 @@ where
                 _ => {}
             }
         }
-        self.write_param(&self.ms_cv.const_param(
-            "ms level",
-            ValueRef::Int(ms_level as i64),
-            1000511,
-            Unit::Unknown,
-        ))?;
+        if ms_level != 0
+            || kind != Some(crate::meta::SpectrumType::ElectromagneticRadiationSpectrum)
+        {
+            self.write_param(&self.ms_cv.const_param(
+                "ms level",
+                ValueRef::Int(ms_level as i64),
+                1000511,
+                Unit::Unknown,
+            ))?;
+        }
         Ok(())
     }
 
@@ -1796,16 +1799,19 @@ where
         &mut self,
         spectrum: &S,
     ) -> WriterResult {
-        if spectrum.ms_level() > 0 {
-            self.handle.write_param_list(
-                spectrum
-                    .params()
-                    .iter()
-                    .filter(|p| **p != MS1_SPECTRUM && **p != MSN_SPECTRUM),
-            )?
+        let ms_level = spectrum.ms_level();
+        let spectrum_type = if ms_level == 0 {
+            spectrum.spectrum_type().map(|kind| kind.to_param())
         } else {
-            self.handle.write_param_list(spectrum.params().iter())?
-        }
+            None
+        };
+        self.handle.write_param_list(spectrum.params().iter().filter(|p| {
+            if ms_level > 0 {
+                **p != MS1_SPECTRUM && **p != MSN_SPECTRUM
+            } else {
+                spectrum_type.as_ref().is_none_or(|kind| p.curie() != kind.curie())
+            }
+        }))?;
         Ok(())
     }
 }
@@ -1875,7 +1881,7 @@ where
         )?;
 
         match &array.name {
-            ArrayType::MZArray | ArrayType::IntensityArray | ArrayType::ChargeArray => {
+            ArrayType::MZArray | ArrayType::ChargeArray => {
                 self.handle.write_param(&array.name.as_param_const())?
             }
             ArrayType::NonStandardDataArray { name } => {
@@ -1990,11 +1996,11 @@ where
         let peaks = spectrum.peaks();
         let peak_count = match peaks {
             RefPeakDataLevel::RawData(arrays) => {
-                if let Some(arr) = arrays.get(&ArrayType::MZArray) {
-                    arr.data_len().unwrap_or_default()
-                } else {
-                    0
-                }
+                arrays
+                    .get(&ArrayType::MZArray)
+                    .or_else(|| arrays.get(&ArrayType::WavelengthArray))
+                    .and_then(|array| array.data_len().ok())
+                    .unwrap_or_default()
             }
             _ => peaks.len(),
         };
@@ -2026,7 +2032,12 @@ where
         _summary_metrics: &SpectrumHasSummary,
     ) -> WriterResult {
         self.write_ms_level(spectrum)?;
-        self.write_polarity(spectrum)?;
+        if spectrum.ms_level() > 0
+            || spectrum.spectrum_type()
+                != Some(crate::meta::SpectrumType::ElectromagneticRadiationSpectrum)
+        {
+            self.write_polarity(spectrum)?;
+        }
         self.write_continuity(spectrum)?;
         self.write_signal_properties(spectrum)?;
 
@@ -2181,14 +2192,28 @@ where
 
         let mut outer = bstart!("chromatogram");
         let default_array_len = self.start_chromatogram(chromatogram, &mut outer)?;
+        let kind = chromatogram.description().chromatogram_type.to_param();
+        let polarity = match chromatogram.polarity() {
+            ScanPolarity::Positive => Some(POSITIVE_SCAN),
+            ScanPolarity::Negative => Some(NEGATIVE_SCAN),
+            ScanPolarity::Unknown => None,
+        };
+        for param in [kind, polarity].into_iter().flatten() {
+            if chromatogram.params().iter().all(|p| p.curie() != param.curie()) {
+                self.write_param(&param)?;
+            }
+        }
         self.write_param_list(chromatogram.params().iter())?;
 
         if let Some(precursor) = chromatogram.precursor() {
-            self.write_precursor(core::slice::from_ref(precursor).into_iter())?;
+            self.write_precursor_element(precursor)?;
         }
 
         if let Some(product) = chromatogram.product() {
-            self.write_product(product)?;
+            let tag = bstart!("product");
+            start_event!(self, tag);
+            self.write_isolation_window(&product.isolation_window)?;
+            end_event!(self, tag);
         }
 
         self.write_binary_data_arrays(&chromatogram.arrays, default_array_len)?;

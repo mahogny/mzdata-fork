@@ -39,8 +39,11 @@ fn f64_at(b: &[u8], at: usize) -> io::Result<f64> {
 const STREAM_HEADER: usize = 32;
 /// Size of one `Idx` record.
 const IDX_RECORD: usize = 54;
-/// Size of the header of the `.wiff.scan` file.
-const SCAN_FILE_HEADER: u64 = 48;
+const LEGACY_FILE_HEADER: u64 = 20;
+const LEGACY_SAMPLE_HEADER: u64 = 24;
+const LEGACY_DATA_START: u64 = LEGACY_FILE_HEADER + LEGACY_SAMPLE_HEADER;
+/// TOF and compact Analyst MRM block payloads start four bytes into the block.
+const SCAN_FILE_HEADER: u64 = LEGACY_DATA_START + 4;
 /// Size of one precursor slot in `DDERealTimeData`.
 const DDE_SLOT: usize = 32;
 
@@ -49,7 +52,7 @@ const DDE_SLOT: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IdxRecord {
     /// Offset of the block, counted from the end of the `.wiff.scan` header.
-    pub offset: u32,
+    pub offset: u64,
     /// Size of the block in bytes; 0 when the scan was not acquired.
     pub size: u32,
     /// Scan start time in milliseconds.
@@ -63,7 +66,7 @@ pub struct IdxRecord {
 impl IdxRecord {
     fn parse(b: &[u8]) -> io::Result<Self> {
         Ok(Self {
-            offset: u32_at(b, 0x00)?,
+            offset: u64::from(u32_at(b, 0x00)?),
             size: u32_at(b, 0x04)?,
             time_ms: f64_at(b, 0x08)?,
             tic: f64_at(b, 0x12)?,
@@ -83,12 +86,16 @@ pub enum ExperimentKind {
     TofMs,
     /// TOF product ion scan (value 9).
     TofProductIon,
+    QuadrupoleProductIon,
+    SelectedIonMonitoring,
+    MultipleReactionMonitoring,
     Other(u32),
 }
 
 impl ExperimentKind {
     fn from_code(v: u32) -> Self {
         match v {
+            1 => Self::SelectedIonMonitoring,
             8 => Self::TofMs,
             9 => Self::TofProductIon,
             v => Self::Other(v),
@@ -98,8 +105,8 @@ impl ExperimentKind {
     pub fn ms_level(&self) -> Option<u8> {
         match self {
             Self::TofMs => Some(1),
-            Self::TofProductIon => Some(2),
-            Self::Other(_) => None,
+            Self::TofProductIon | Self::QuadrupoleProductIon => Some(2),
+            Self::SelectedIonMonitoring | Self::MultipleReactionMonitoring | Self::Other(_) => None,
         }
     }
 }
@@ -217,6 +224,7 @@ impl TofCalibration {
 /// One sample (injection) of a `.wiff` file.
 #[derive(Debug, Clone)]
 pub struct WiffSample {
+    pub(super) wiff2: Option<super::wiff2::SampleInfo>,
     /// 1-based sample number, as used in native ids.
     pub number: usize,
     pub records: Vec<IdxRecord>,
@@ -233,8 +241,26 @@ pub struct WiffSample {
 }
 
 impl WiffSample {
+    pub(super) fn from_wiff2(
+        number: usize, records: Vec<IdxRecord>, experiments: Vec<Experiment>, wiff2: super::wiff2::SampleInfo,
+    ) -> Self {
+        Self {
+            number,
+            records,
+            experiments,
+            calibration: wiff2.scans.first().map(|scan| scan.calibration),
+            swath_windows: Vec::new(),
+            calibration_table: Vec::new(),
+            dde: Vec::new(),
+            wiff2: Some(wiff2),
+        }
+    }
+
     /// Cycle (1-based) and experiment (1-based) of an `Idx` record.
     pub fn cycle_experiment(&self, record: usize) -> (usize, usize) {
+        if let Some(scan) = self.wiff2.as_ref().and_then(|sample| sample.scans.get(record)) {
+            return (scan.cycle, scan.experiment);
+        }
         let n = self.experiments.len().max(1);
         (record / n + 1, record % n + 1)
     }
@@ -245,6 +271,9 @@ impl WiffSample {
     /// that were not acquired hold leftover bytes. Without such a table (the
     /// QSTAR stores only the first pair) the first pair applies to all.
     pub fn calibration_for(&self, record: usize) -> Option<TofCalibration> {
+        if let Some(sample) = &self.wiff2 {
+            return sample.scans.get(record).map(|scan| scan.calibration);
+        }
         let base = self.calibration?;
         let t = &self.calibration_table;
         let count = u32_at(t, STREAM_HEADER + 20).ok()? as usize;
@@ -281,11 +310,19 @@ pub struct WiffFile {
     /// The length of the `.wiff.scan` file in bytes.
     pub scan_len: u64,
     scan: File,
+    pub(super) is_wiff2: bool,
 }
 
 /// The companion `.wiff.scan` of a `.wiff` path. The name's case may
 /// differ from the `.wiff` file's (ProteoWizard's test data has such pairs).
 pub fn scan_path_for(path: &Path) -> Option<PathBuf> {
+    let wiff_path;
+    let path = if super::wiff2::has_extension(path) {
+        wiff_path = path.with_extension("wiff");
+        &wiff_path
+    } else {
+        path
+    };
     let direct = PathBuf::from(format!("{}.scan", path.display()));
     if direct.is_file() {
         return Some(direct);
@@ -410,23 +447,52 @@ impl WiffFile {
         let path = path.as_ref().to_path_buf();
         let scan_path = scan_path_for(&path)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{}.scan not found", path.display())))?;
+        let mut scan = File::open(&scan_path)?;
+        let scan_len = scan.metadata()?.len();
+        let is_wiff2 = super::wiff2::has_extension(&path);
+        if is_wiff2 {
+            let samples = super::wiff2::read_samples(&path, scan_len)?;
+            return Ok(Self { path, scan_path, samples, scan_len, scan, is_wiff2 });
+        }
         let mut cfb = cfb::open(&path)?;
         let experiments = read_experiments(&mut cfb)?;
         let swath_windows = read_swath_windows(&mut cfb)?;
         let mut samples = Vec::new();
-        for (number, name) in numbered(&children(&cfb, "/SampleSubtree"), "Sample") {
+        let mut sample_header = LEGACY_FILE_HEADER;
+        let sample_dirs = numbered(&children(&cfb, "/SampleSubtree"), "Sample");
+        let multiple = sample_dirs.len() > 1;
+        for (number, name) in sample_dirs {
             let base = format!("/SampleSubtree/{name}");
             let idx_path = format!("{base}/Idx");
+            let data_start = sample_header.checked_add(LEGACY_SAMPLE_HEADER)
+                .ok_or_else(|| invalid("legacy WIFF sample offset overflow"))?;
+            if multiple {
+                let mut header = [0; 12];
+                scan.seek(SeekFrom::Start(sample_header))?;
+                scan.read_exact(&mut header)?;
+                if header[..4] != [0x11; 4] || u32_at(&header, 8)? as usize != number {
+                    return Err(invalid(format!("invalid legacy WIFF scan block for sample {number}")));
+                }
+            }
             if !cfb.is_stream(&idx_path) {
+                sample_header = data_start;
                 continue;
             }
             let idx = read_stream(&mut cfb, &idx_path)?;
-            let records = idx
+            let mut records = idx
                 .get(STREAM_HEADER..)
                 .unwrap_or_default()
                 .chunks_exact(IDX_RECORD)
                 .map(IdxRecord::parse)
                 .collect::<io::Result<Vec<_>>>()?;
+            let data_size = records.iter().filter(|record| record.size > 0)
+                .map(|record| record.offset + u64::from(record.size)).max().unwrap_or_default();
+            sample_header = data_start.checked_add(data_size)
+                .ok_or_else(|| invalid("legacy WIFF sample offset overflow"))?;
+            for record in &mut records {
+                record.offset = record.offset.checked_add(data_start - LEGACY_DATA_START)
+                    .ok_or_else(|| invalid("legacy WIFF scan offset overflow"))?;
+            }
             let dde_path = format!("{base}/DDERealTimeData");
             let dde = if cfb.is_stream(&dde_path) { read_stream(&mut cfb, &dde_path)? } else { Vec::new() };
             let (calibration, calibration_table) = read_calibration(&mut cfb, &base)?;
@@ -438,30 +504,46 @@ impl WiffFile {
                 swath_windows: swath_windows.clone(),
                 calibration_table,
                 dde,
+                wiff2: None,
             });
         }
-        if samples.len() > 1 {
-            // The block offsets of later samples have not been seen with a
-            // reference.
-            log::warn!("{}: {} samples; only the first has been checked against a reference", path.display(), samples.len());
-        }
-        let scan = File::open(&scan_path)?;
-        let scan_len = scan.metadata()?.len();
-        Ok(Self { path, scan_path, samples, scan_len, scan })
+        Ok(Self { path, scan_path, samples, scan_len, scan, is_wiff2 })
+    }
+
+    fn block_offset(&self, record: &IdxRecord) -> u64 {
+        let header = if self.is_wiff2 { super::wiff2::SCAN_HEADER } else { SCAN_FILE_HEADER };
+        header.saturating_add(record.offset)
     }
 
     /// Whether a record's block starts inside the `.wiff.scan` file.
     pub fn in_scan_file(&self, record: &IdxRecord) -> bool {
-        SCAN_FILE_HEADER + (record.offset as u64) < self.scan_len
+        self.block_offset(record) < self.scan_len
     }
 
     /// Read the raw bytes of a block. A block running past the end of the
     /// `.wiff.scan` file (the last record of a run can) is cut short there.
     pub fn read_block(&mut self, record: &IdxRecord) -> io::Result<Vec<u8>> {
+        self.read_block_at(record, self.block_offset(record))
+    }
+
+    pub(super) fn read_legacy_targeted_block(
+        &mut self, record: &IdxRecord, compact: bool,
+    ) -> io::Result<Vec<u8>> {
+        let start = if compact { SCAN_FILE_HEADER } else { LEGACY_DATA_START };
+        self.read_block_at(record, start + record.offset)
+    }
+
+    fn read_block_at(&mut self, record: &IdxRecord, offset: u64) -> io::Result<Vec<u8>> {
         let mut buf = Vec::with_capacity(record.size as usize);
-        self.scan.seek(SeekFrom::Start(SCAN_FILE_HEADER + record.offset as u64))?;
+        self.scan.seek(SeekFrom::Start(offset))?;
         (&mut self.scan).take(record.size as u64).read_to_end(&mut buf)?;
         Ok(buf)
+    }
+
+    pub(super) fn read_tof_block(&mut self, record: &IdxRecord) -> io::Result<Block> {
+        let bytes = self.read_block(record)?;
+        let payload = if self.is_wiff2 { super::wiff2::tof_payload(&bytes)? } else { &bytes };
+        decode_block(payload)
     }
 }
 
@@ -571,6 +653,26 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wiff2_reads_past_four_gibibytes() {
+        use std::io::Write;
+        let mut scan = tempfile::tempfile().unwrap();
+        let offset = 1u64 << 32;
+        let start = super::super::wiff2::SCAN_HEADER + offset;
+        scan.seek(SeekFrom::Start(start)).unwrap();
+        scan.write_all(&[1, 2, 3, 4]).unwrap();
+        let mut file = WiffFile {
+            path: PathBuf::new(),
+            scan_path: PathBuf::new(),
+            samples: Vec::new(),
+            scan_len: start + 4,
+            scan,
+            is_wiff2: true,
+        };
+        let record = IdxRecord { offset, size: 4, time_ms: 0.0, tic: 0.0, base_peak_intensity: 0.0 };
+        assert_eq!(file.read_block(&record).unwrap(), [1, 2, 3, 4]);
+    }
 
     #[test]
     fn decode_tokens() {

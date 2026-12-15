@@ -22,7 +22,14 @@
 //!   --im-tol X          ion mobility tolerance (default 1e-4)
 //!   --ce-tol X          collision energy tolerance (default 1e-3)
 //!   --no-chrom          skip chromatograms
+//!   --sparse-srm       ignore zero-only differences in SRM traces
+//!   --omit-chrom ID     omit this named reference chromatogram
+//!   --ms-only           compare mass spectra and MS chromatograms
+//!   --sort-points       align points by m/z, mobility, then intensity
+//!   --no-scan-mobility  compare point mobility only
+//!   --chrom-sample N    compare TIC and BPC against SCIEX sample N
 //!   --no-peaks          skip peak comparison
+//!   --nonzero-peaks     compare points with nonzero intensities
 //!   --show N            print the first N problem spectra (default 10)
 //!   --tsv PATH          write one row of metrics per reference spectrum
 //!   --skip a,b          known gaps: report these checks but do not fail on
@@ -36,7 +43,7 @@ use std::io::Write;
 
 use mzdata::io::{MZReader, MzMLReader};
 use mzdata::prelude::*;
-use mzdata::spectrum::{MultiLayerSpectrum, ScanPolarity};
+use mzdata::spectrum::{IsolationWindowState, MultiLayerSpectrum, ScanPolarity};
 
 struct Opts {
     by_index: bool,
@@ -46,7 +53,14 @@ struct Opts {
     im_tol: f64,
     ce_tol: f64,
     chrom: bool,
+    omit_chrom: Vec<String>,
+    sparse_srm: bool,
+    ms_only: bool,
+    sort_points: bool,
+    scan_mobility: bool,
+    chrom_sample: Option<usize>,
     peaks: bool,
+    nonzero_peaks: bool,
     show: usize,
     tsv: Option<String>,
     skip: Vec<String>,
@@ -61,7 +75,14 @@ fn parse() -> (String, String, Opts) {
         im_tol: 1e-4,
         ce_tol: 1e-3,
         chrom: true,
+        omit_chrom: Vec::new(),
+        sparse_srm: false,
+        ms_only: false,
+        sort_points: false,
+        scan_mobility: true,
+        chrom_sample: None,
         peaks: true,
+        nonzero_peaks: false,
         show: 10,
         tsv: None,
         skip: Vec::new(),
@@ -80,7 +101,17 @@ fn parse() -> (String, String, Opts) {
             "--im-tol" => o.im_tol = num(args.next(), &a),
             "--ce-tol" => o.ce_tol = num(args.next(), &a),
             "--no-chrom" => o.chrom = false,
+            "--sparse-srm" => o.sparse_srm = true,
+            "--omit-chrom" => o.omit_chrom.push(args.next().expect("--omit-chrom requires an ID")),
+            "--ms-only" => o.ms_only = true,
+            "--sort-points" => o.sort_points = true,
+            "--no-scan-mobility" => o.scan_mobility = false,
+            "--chrom-sample" => {
+                o.chrom_sample = Some(args.next().and_then(|v| v.parse().ok())
+                    .filter(|&n| n > 0).expect("--chrom-sample requires a positive integer"));
+            }
             "--no-peaks" => o.peaks = false,
+            "--nonzero-peaks" => o.nonzero_peaks = true,
             "--show" => o.show = num(args.next(), &a) as usize,
             "--tsv" => o.tsv = args.next(),
             "--skip" => o.skip.extend(args.next().unwrap_or_default().split(',').map(|v| v.trim().to_string())),
@@ -108,6 +139,23 @@ fn points(s: &MultiLayerSpectrum) -> (Vec<f64>, Vec<f32>) {
         Default::default()
     }
 }
+
+fn point_order(spectrum: &MultiLayerSpectrum, points: &(Vec<f64>, Vec<f32>)) -> Vec<usize> {
+    let (mz, intensity) = points;
+    let mobility = spectrum.raw_arrays().and_then(|arrays| arrays.ion_mobility().ok())
+        .filter(|(values, _)| values.len() == mz.len());
+    let mobility_at = |i: usize| mobility.as_ref().map_or(0.0, |(values, _)| values[i]);
+    let mut order: Vec<_> = (0..mz.len()).collect();
+    order.sort_by(|&a, &b| {
+        // Ignore calculator rounding when placing points with repeated m/z.
+        // Tolerances are applied to the original values after alignment.
+        (mz[a] * 1e8).round().total_cmp(&(mz[b] * 1e8).round())
+            .then_with(|| mobility_at(a).total_cmp(&mobility_at(b)))
+            .then_with(|| intensity[a].total_cmp(&intensity[b]))
+    });
+    order
+}
+
 
 fn ppm(a: f64, b: f64) -> f64 {
     if b == 0.0 {
@@ -253,8 +301,10 @@ fn main() -> std::io::Result<()> {
 
     let mut t = Totals::default();
     let mut shown = 0usize;
-    let reference_spectra: Vec<MultiLayerSpectrum> = reference.iter().collect();
-    for r in &reference_spectra {
+    for r in reference.by_ref() {
+        if o.ms_only && r.ms_level() == 0 {
+            continue;
+        }
         t.reference += 1;
         let found = if o.by_index { ours.get_spectrum_by_index(r.index()) } else { ours.get_spectrum_by_id(r.id()) };
         let Some(s) = found else {
@@ -307,11 +357,17 @@ fn main() -> std::io::Result<()> {
                     }
                 }
                 let (sw, rw) = (&sp.isolation_window, &rp.isolation_window);
-                if !rw.target.is_nan() || !rw.lower_bound.is_nan() {
+                let explicit_none = matches!(rw.flags, IsolationWindowState::NoIsolation);
+                let target = rw.target.is_finite() && rw.target != 0.0;
+                // mzML uses zero for a bound omitted from a target-only reference.
+                let lower = rw.lower_bound.is_finite() && rw.lower_bound != 0.0;
+                let upper = rw.upper_bound.is_finite() && rw.upper_bound != 0.0;
+                if target || lower || upper || explicit_none {
                     let close = |a: f32, b: f32| (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-3 * b.abs().max(1.0);
-                    let ok = close(sw.target, rw.target)
-                        && close(sw.lower_bound, rw.lower_bound)
-                        && close(sw.upper_bound, rw.upper_bound);
+                    let ok = (!target || close(sw.target, rw.target))
+                        && (!lower || close(sw.lower_bound, rw.lower_bound))
+                        && (!upper || close(sw.upper_bound, rw.upper_bound))
+                        && (!explicit_none || matches!(sw.flags, IsolationWindowState::NoIsolation));
                     if !t.isolation.add(ok) {
                         issues.push(format!(
                             "isolation {}/{}/{} vs {}/{}/{}",
@@ -335,16 +391,50 @@ fn main() -> std::io::Result<()> {
             }
         }
 
-        if let Some(rim) = r.ion_mobility() {
+        let mut ours_points = if o.peaks || o.sort_points { points(&s) } else { Default::default() };
+        let mut reference_points = if o.peaks || o.sort_points { points(&r) } else { Default::default() };
+        let alignment = o.sort_points.then(|| {
+            let ours = point_order(&s, &ours_points);
+            let reference = point_order(&r, &reference_points);
+            for (p, order) in [(&mut ours_points, &ours), (&mut reference_points, &reference)] {
+                *p = order.iter().map(|&i| (p.0[i], p.1[i])).unzip();
+            }
+            (ours, reference)
+        });
+        if let Some(rim) = r.ion_mobility().filter(|_| o.scan_mobility) {
             let ok = s.ion_mobility().map_or(false, |v| (v - rim).abs() <= o.im_tol);
             if !t.mobility.add(ok) {
                 issues.push(format!("ion mobility {:?} vs {rim}", s.ion_mobility()));
             }
         }
 
+        if let Some((reference_mobility, reference_kind)) = r.raw_arrays().and_then(|a| a.ion_mobility().ok()) {
+            let actual_mobility = s.raw_arrays().and_then(|a| a.ion_mobility().ok());
+            let ok = actual_mobility.as_ref().is_some_and(|(values, kind)| {
+                let close = |a: f64, b: f64| (a.is_nan() && b.is_nan()) || (a - b).abs() <= o.im_tol;
+                *kind == reference_kind && values.len() == reference_mobility.len()
+                    && if let Some((ours, reference)) = &alignment {
+                        ours.len() == values.len() && reference.len() == reference_mobility.len()
+                            && ours.iter().zip(reference).all(|(&a, &b)| close(values[a], reference_mobility[b]))
+                    } else {
+                        values.iter().zip(reference_mobility.iter()).all(|(&a, &b)| close(a, b))
+                    }
+            });
+            if !t.mobility.add(ok) {
+                issues.push(format!("point ion mobility {:?} vs {} points ({reference_kind:?})",
+                    actual_mobility.as_ref().map(|(values, kind)| (values.len(), kind)), reference_mobility.len()));
+            }
+        }
+
         let mut pc = PeakCmp::default();
         if o.peaks {
-            pc = compare_peaks(&points(&s), &points(r), &o);
+            if o.nonzero_peaks {
+                for (mz, intensity) in [&mut ours_points, &mut reference_points] {
+                    let points = mz.iter().copied().zip(intensity.iter().copied());
+                    (*mz, *intensity) = points.filter(|(_, y)| *y != 0.0).unzip();
+                }
+            }
+            pc = compare_peaks(&ours_points, &reference_points, &o);
             t.points_ref += pc.n_ref;
             t.points_matched += pc.matched;
             t.points_same_int += pc.same_intensity;
@@ -387,11 +477,30 @@ fn main() -> std::io::Result<()> {
         }
     }
 
+    if t.reference == 0 && (!o.chrom || reference.count_chromatograms() == 0) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no reference spectra or chromatograms to compare"));
+    }
+
     if o.chrom {
         let n = reference.count_chromatograms();
         for i in 0..n {
-            let Some(rc) = reference.get_chromatogram_by_index(i) else { continue };
-            let Some(sc) = ours.get_chromatogram_by_id(rc.id()) else {
+            let rc = reference.get_chromatogram_by_index(i).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, format!("failed to read reference chromatogram {i}"))
+            })?;
+            if o.omit_chrom.iter().any(|id| id == rc.id())
+                || (o.ms_only && rc.description().chromatogram_type.is_electromagnetic_radiation())
+            {
+                continue;
+            }
+            let sample_id;
+            let id = match o.chrom_sample {
+                Some(sample) if matches!(rc.id(), "TIC" | "BPC") => {
+                    sample_id = format!("{} sample={sample}", rc.id());
+                    sample_id.as_str()
+                }
+                _ => rc.id(),
+            };
+            let Some(sc) = ours.get_chromatogram_by_id(id) else {
                 t.chrom_missing += 1;
                 if shown < o.show {
                     shown += 1;
@@ -399,9 +508,23 @@ fn main() -> std::io::Result<()> {
                 }
                 continue;
             };
-            let (rt, ri) = (rc.time().unwrap_or_default(), rc.intensity().unwrap_or_default());
-            let (st, si) = (sc.time().unwrap_or_default(), sc.intensity().unwrap_or_default());
-            let ok = rt.len() == st.len()
+            let sparse = o.sparse_srm && matches!(rc.description().chromatogram_type,
+                mzdata::spectrum::ChromatogramType::SelectedReactionMonitoringChromatogram);
+            let reference_trace = (rc.time().unwrap_or_default(), rc.intensity().unwrap_or_default());
+            let actual_trace = (sc.time().unwrap_or_default(), sc.intensity().unwrap_or_default());
+            let (mut rt, mut ri) = (&reference_trace.0[..], &reference_trace.1[..]);
+            let (mut st, mut si) = (&actual_trace.0[..], &actual_trace.1[..]);
+            let sparse_trace = |t: &[f64], i: &[f32]| -> (Vec<f64>, Vec<f32>) {
+                t.iter().copied().zip(i.iter().copied()).filter(|(_, value)| *value != 0.0).unzip()
+            };
+            let (sparse_reference, sparse_actual);
+            if sparse && rt.len() == ri.len() && st.len() == si.len() {
+                sparse_reference = sparse_trace(rt, ri);
+                sparse_actual = sparse_trace(st, si);
+                (rt, ri) = (&sparse_reference.0, &sparse_reference.1);
+                (st, si) = (&sparse_actual.0, &sparse_actual.1);
+            }
+            let ok = rt.len() == st.len() && ri.len() == si.len() && rt.len() == ri.len()
                 && rt.iter().zip(st.iter()).all(|(a, b)| (a - b).abs() <= o.rt_tol)
                 && ri.iter().zip(si.iter()).all(|(a, b)| rel(*b as f64, *a as f64) <= o.int_rel);
             if !t.chrom.add(ok) && shown < o.show {
@@ -415,6 +538,10 @@ fn main() -> std::io::Result<()> {
                 println!("chromatogram {}: {} points vs {}; {detail}", rc.id(), st.len(), rt.len());
             }
         }
+    }
+
+    if t.reference == 0 && t.chrom.checked == 0 && t.chrom_missing == 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no reference spectra or chromatograms matched the filters"));
     }
 
     let checks: [(&str, &Tally); 11] = [

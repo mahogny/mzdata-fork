@@ -44,7 +44,7 @@ use crate::io::waters::is_waters_raw;
 #[cfg(feature = "shimadzu")]
 use crate::io::shimadzu::is_shimadzu_lcd;
 #[cfg(feature = "sciex")]
-use crate::io::sciex::is_sciex_wiff;
+use crate::io::sciex::{is_sciex_wiff, is_wiff2};
 
 #[cfg(feature = "chemstation")]
 use crate::io::chemstation::is_chemstation;
@@ -67,6 +67,8 @@ pub enum MassSpectrometryFormat {
     WatersRaw,
     ShimadzuLCD,
     SciexWiff,
+    SciexWiff2,
+    MzPeak,
     ChemStation,
     BrukerBAF,
     IMzML,
@@ -117,6 +119,12 @@ impl MassSpectrometryFormat {
             MassSpectrometryFormat::SciexWiff => {
                 ControlledVocabulary::MS.const_param_ident("ABI WIFF format", 1000562)
             }
+            MassSpectrometryFormat::SciexWiff2 => {
+                ControlledVocabulary::MS.const_param_ident("SCIEX WIFF2 format", 1003448)
+            }
+            MassSpectrometryFormat::MzPeak => {
+                ControlledVocabulary::MS.const_param_ident("mzPeak format", 1003610)
+            }
             MassSpectrometryFormat::ChemStation => {
                 ControlledVocabulary::MS.const_param_ident("mass spectrometer file format", 1000560)
             }
@@ -164,6 +172,10 @@ impl Display for MassSpectrometryFormat {
 pub fn infer_from_path<P: Into<path::PathBuf>>(path: P) -> (MassSpectrometryFormat, bool) {
     let path: path::PathBuf = path.into();
     if path.is_dir() {
+        #[cfg(feature = "mzpeak")]
+        if path.join("mzpeak_index.json").is_file() {
+            return (MassSpectrometryFormat::MzPeak, false);
+        }
         #[cfg(feature = "bruker_tdf")]
         if is_tdf(&path) {
             return (MassSpectrometryFormat::BrukerTDF, false);
@@ -196,6 +208,8 @@ pub fn infer_from_path<P: Into<path::PathBuf>>(path: P) -> (MassSpectrometryForm
             let form = match ext {
                 #[cfg(feature = "mzml")]
                 "mzml" => MassSpectrometryFormat::MzML,
+                #[cfg(feature = "mzpeak")]
+                "mzpeak" => MassSpectrometryFormat::MzPeak,
                 #[cfg(feature = "mgf")]
                 "mgf" => MassSpectrometryFormat::MGF,
                 #[cfg(feature = "mzmlb")]
@@ -208,6 +222,8 @@ pub fn infer_from_path<P: Into<path::PathBuf>>(path: P) -> (MassSpectrometryForm
                 "lcd" if is_shimadzu_lcd(&path) => MassSpectrometryFormat::ShimadzuLCD,
                 #[cfg(feature = "sciex")]
                 "wiff" if is_sciex_wiff(&path) => MassSpectrometryFormat::SciexWiff,
+                #[cfg(feature = "sciex")]
+                "wiff2" if is_wiff2(&path) => MassSpectrometryFormat::SciexWiff2,
                 #[cfg(feature = "chemstation")]
                 "ms" if is_chemstation(&path) => MassSpectrometryFormat::ChemStation,
                 #[cfg(feature = "bruker_baf")]

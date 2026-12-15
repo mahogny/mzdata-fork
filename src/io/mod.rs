@@ -91,6 +91,8 @@ pub mod agilent;
 pub mod waters;
 #[cfg(feature = "shimadzu")]
 pub mod shimadzu;
+#[cfg(feature = "mzpeak")]
+pub mod mzpeak;
 #[cfg(feature = "sciex")]
 pub mod sciex;
 #[cfg(feature = "chemstation")]
